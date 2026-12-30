@@ -6,16 +6,27 @@
 
 document.addEventListener('DOMContentLoaded', function() {
     updateAuthUI();
+    initDashboard();
 });
 
 // ============================================================================
 // Authentication UI and Handlers
 // ============================================================================
 
+let isRedirectingToLogin = false;
+
+function clearAuthStorage() {
+    const keys = ['rm_token', 'rm_username', 'rm_role'];
+    keys.forEach(key => {
+        sessionStorage.removeItem(key);
+        localStorage.removeItem(key);
+    });
+}
+
 function clearTokenAndRedirect() {
-    sessionStorage.removeItem('rm_token');
-    sessionStorage.removeItem('rm_username');
-    sessionStorage.removeItem('rm_role');
+    clearAuthStorage();
+    if (isRedirectingToLogin) return;
+    isRedirectingToLogin = true;
     window.location.href = '/login';
 }
 
@@ -40,9 +51,7 @@ function updateAuthUI() {
 }
 
 function handleLogout() {
-    sessionStorage.removeItem('rm_token');
-    sessionStorage.removeItem('rm_username');
-    sessionStorage.removeItem('rm_role');
+    clearAuthStorage();
     showNotification('You have been logged out successfully.', 'info');
     updateAuthUI();
     setTimeout(() => {
@@ -121,11 +130,20 @@ function showNotification(message, type = 'info') {
     const alert = document.createElement('div');
     alert.className = `alert alert-${type} alert-dismissible fade show rm-alert`;
     alert.setAttribute('role', 'alert');
-    alert.innerHTML = `
-        <i class="bi bi-info-circle me-2"></i>
-        ${message}
-        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-    `;
+
+    const icon = document.createElement('i');
+    icon.className = 'bi bi-info-circle me-2';
+    alert.appendChild(icon);
+
+    alert.appendChild(document.createTextNode(String(message)));
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'btn-close';
+    closeBtn.setAttribute('data-bs-dismiss', 'alert');
+    closeBtn.setAttribute('aria-label', 'Close');
+    alert.appendChild(closeBtn);
+
     container.appendChild(alert);
 
     setTimeout(() => {
@@ -139,6 +157,58 @@ function showNotification(message, type = 'info') {
 // ============================================================================
 
 let shapChartInstance = null;
+
+const SAVE_WARNING_MESSAGE =
+    'Prediction generated successfully but could not be saved. It will not appear in prediction history.';
+const INVALID_PREDICTION_MESSAGE = 'The server returned invalid prediction data.';
+const VALID_RISK_LEVELS = new Set(['low', 'medium', 'high']);
+
+function removePredictionSaveWarning() {
+    const existing = document.getElementById('predictionSaveWarning');
+    if (existing) existing.remove();
+}
+
+function showPredictionSaveWarning() {
+    const resultsSection = document.getElementById('resultsSection');
+    if (!resultsSection) return;
+
+    removePredictionSaveWarning();
+
+    const warning = document.createElement('div');
+    warning.id = 'predictionSaveWarning';
+    warning.className = 'alert alert-warning d-flex align-items-center mb-4';
+    warning.setAttribute('role', 'alert');
+
+    const icon = document.createElement('i');
+    icon.className = 'bi bi-exclamation-triangle-fill me-2';
+    warning.appendChild(icon);
+
+    warning.appendChild(document.createTextNode(SAVE_WARNING_MESSAGE));
+
+    if (typeof resultsSection.prepend === 'function') {
+        resultsSection.prepend(warning);
+    } else if (resultsSection.firstChild) {
+        resultsSection.insertBefore(warning, resultsSection.firstChild);
+    } else {
+        resultsSection.appendChild(warning);
+    }
+}
+
+function isValidPredictionData(data) {
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+        return false;
+    }
+    if (typeof data.risk_score !== 'number' || !Number.isFinite(data.risk_score)) {
+        return false;
+    }
+    if (data.risk_score < 0 || data.risk_score > 1) {
+        return false;
+    }
+    if (typeof data.risk_level !== 'string' || !VALID_RISK_LEVELS.has(data.risk_level.toLowerCase())) {
+        return false;
+    }
+    return true;
+}
 
 async function handlePredictionSubmit(event) {
     event.preventDefault();
@@ -177,6 +247,7 @@ async function handlePredictionSubmit(event) {
     submitText.classList.add('d-none');
     submitSpinner.classList.remove('d-none');
 
+    removePredictionSaveWarning();
     if (placeholder) placeholder.classList.add('d-none');
     if (resultsSection) resultsSection.classList.add('d-none');
     if (loadingCard) loadingCard.classList.remove('d-none');
@@ -199,8 +270,17 @@ async function handlePredictionSubmit(event) {
 
         const resData = await response.json();
 
-        if (response.ok && resData.status === 'success') {
-            displayPredictionResults(resData.data);
+        if (response.ok && (resData.status === 'success' || resData.status === 'partial_success')) {
+            const displayed = displayPredictionResults(resData.data);
+            if (!displayed) {
+                if (placeholder) placeholder.classList.remove('d-none');
+            } else if (
+                resData.status === 'partial_success' ||
+                resData.prediction_saved === false ||
+                resData.data.prediction_saved === false
+            ) {
+                showPredictionSaveWarning();
+            }
         } else {
             showNotification(resData.message || 'Prediction failed. Ensure model is trained.', 'danger');
             if (placeholder) placeholder.classList.remove('d-none');
@@ -222,11 +302,18 @@ function displayPredictionResults(data) {
     const gaugeArc = document.getElementById('gaugeArc');
     const badge = document.getElementById('riskLevelBadge');
 
-    if (!resultsSection) return;
+    if (!isValidPredictionData(data)) {
+        removePredictionSaveWarning();
+        if (resultsSection) resultsSection.classList.add('d-none');
+        showNotification(INVALID_PREDICTION_MESSAGE, 'danger');
+        return false;
+    }
+
+    if (!resultsSection) return false;
     resultsSection.classList.remove('d-none');
 
-    const score = data.risk_score || 0;
-    const level = (data.risk_level || 'low').toLowerCase();
+    const score = data.risk_score;
+    const level = data.risk_level.toLowerCase();
 
     // Update gauge arc: length = 251.3 * score
     const circumference = 251.3;
@@ -258,6 +345,7 @@ function displayPredictionResults(data) {
 
     // Render top factors list
     renderTopFactors(data.shap_explanation);
+    return true;
 }
 
 function renderShapChart(shapData, shapAvailable = true, shapError = null) {
@@ -446,28 +534,65 @@ async function loadPredictionHistory() {
     }
 }
 
+function renderTableMessageRow(tbody, colSpan, message, textClass = 'text-muted', includeLoginLink = false) {
+    if (!tbody) return;
+    tbody.innerHTML = '';
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.setAttribute('colspan', String(colSpan));
+    td.className = `text-center ${textClass} py-4`;
+    td.appendChild(document.createTextNode(String(message)));
+    if (includeLoginLink) {
+        td.appendChild(document.createTextNode(' '));
+        const link = document.createElement('a');
+        link.setAttribute('href', '/login');
+        link.className = 'text-info';
+        link.textContent = 'Login';
+        td.appendChild(link);
+    }
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+}
+
 async function loadRecentPredictions() {
     const tbody = document.getElementById('recentPredictionsBody');
     if (!tbody) return;
+
+    const token = sessionStorage.getItem('rm_token');
+    if (!token) {
+        renderTableMessageRow(
+            tbody,
+            4,
+            'Log in to view prediction statistics and recent activity.',
+            'text-muted',
+            true
+        );
+        return;
+    }
+
     try {
-        const token = sessionStorage.getItem('rm_token') || localStorage.getItem('rm_token');
-        const headers = token ? { 'Authorization': 'Bearer ' + token } : {};
+        const headers = { 'Authorization': 'Bearer ' + token };
         const response = await fetch('/api/prediction-history?limit=10', { headers });
+
+        if (response.status === 401) {
+            clearTokenAndRedirect();
+            return;
+        }
 
         if (response.ok) {
             const data = await response.json();
             if (data.status === 'success' && Array.isArray(data.data)) {
                 if (data.data.length === 0) {
-                    tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-4">No predictions yet</td></tr>';
+                    renderTableMessageRow(tbody, 4, 'No predictions yet', 'text-muted');
                 } else {
                     renderHistoryRows(data.data, 'recentPredictionsBody');
                 }
                 return;
             }
         }
-        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-danger py-4">Failed to load recent predictions.</td></tr>';
+        renderTableMessageRow(tbody, 4, 'Failed to load recent predictions.', 'text-danger');
     } catch (e) {
-        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-danger py-4">Failed to load recent predictions.</td></tr>';
+        renderTableMessageRow(tbody, 4, 'Failed to load recent predictions.', 'text-danger');
     }
 }
 
@@ -610,47 +735,196 @@ function showDetailModal(record) {
 // Dashboard Statistics Management
 // ============================================================================
 
+let riskChartInstance = null;
+let dashboardInitialized = false;
+
+function isDashboardPage() {
+    return Boolean(
+        document.getElementById('riskDistributionChart') ||
+        document.getElementById('totalPredictions')
+    );
+}
+
+function setDashboardStatsUnavailable() {
+    ['totalPredictions', 'avgRiskScore', 'highRiskPct', 'modelAccuracy'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = 'n/a';
+    });
+}
+
+function showDashboardChartMessage(message, includeLoginLink = false) {
+    const canvas = document.getElementById('riskDistributionChart');
+    if (!canvas) return;
+
+    if (riskChartInstance) {
+        riskChartInstance.destroy();
+        riskChartInstance = null;
+    }
+
+    canvas.style.display = 'none';
+
+    let msgEl = document.getElementById('riskChartMessage');
+    if (!msgEl && canvas.parentElement) {
+        msgEl = document.createElement('div');
+        msgEl.id = 'riskChartMessage';
+        msgEl.className = 'text-center text-muted py-4';
+        canvas.parentElement.appendChild(msgEl);
+    }
+
+    if (msgEl) {
+        msgEl.textContent = '';
+        msgEl.appendChild(document.createTextNode(String(message)));
+        if (includeLoginLink) {
+            msgEl.appendChild(document.createTextNode(' '));
+            const link = document.createElement('a');
+            link.setAttribute('href', '/login');
+            link.className = 'text-info';
+            link.textContent = 'Login';
+            msgEl.appendChild(link);
+        }
+        msgEl.style.display = 'block';
+    }
+}
+
+function updateRiskDistributionChart(counts) {
+    const canvas = document.getElementById('riskDistributionChart');
+    if (!canvas) return;
+
+    const low = typeof counts.low === 'number' && Number.isFinite(counts.low) ? counts.low : 0;
+    const med = typeof counts.medium === 'number' && Number.isFinite(counts.medium) ? counts.medium : 0;
+    const high = typeof counts.high === 'number' && Number.isFinite(counts.high) ? counts.high : 0;
+
+    if (low + med + high === 0) {
+        showDashboardChartMessage('No predictions yet');
+        return;
+    }
+
+    const msgEl = document.getElementById('riskChartMessage');
+    if (msgEl) msgEl.style.display = 'none';
+    canvas.style.display = 'block';
+
+    if (!riskChartInstance) {
+        riskChartInstance = new Chart(canvas, {
+            type: 'doughnut',
+            data: {
+                labels: ['Low Risk', 'Medium Risk', 'High Risk'],
+                datasets: [{
+                    data: [low, med, high],
+                    backgroundColor: ['#28a745', '#ffc107', '#e94560'],
+                    borderColor: ['#1e7e34', '#d39e00', '#c0392b'],
+                    borderWidth: 2
+                }]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: {
+                        position: 'bottom',
+                        labels: { color: '#ccc', padding: 16, font: { size: 13 } }
+                    }
+                },
+                cutout: '60%'
+            }
+        });
+    } else {
+        riskChartInstance.data.datasets[0].data = [low, med, high];
+        riskChartInstance.update();
+    }
+}
+
+function renderLoggedOutDashboard() {
+    setDashboardStatsUnavailable();
+    showDashboardChartMessage('Log in to view prediction statistics and recent activity.', true);
+    const tbody = document.getElementById('recentPredictionsBody');
+    if (tbody) {
+        renderTableMessageRow(
+            tbody,
+            4,
+            'Log in to view prediction statistics and recent activity.',
+            'text-muted',
+            true
+        );
+    }
+}
+
+function initDashboard() {
+    if (!isDashboardPage() || dashboardInitialized) return;
+    dashboardInitialized = true;
+
+    const token = sessionStorage.getItem('rm_token');
+    if (!token) {
+        renderLoggedOutDashboard();
+        return;
+    }
+
+    loadDashboardStats();
+    loadRecentPredictions();
+}
+
 async function loadDashboardStats() {
+    const token = sessionStorage.getItem('rm_token');
+    if (!token) {
+        renderLoggedOutDashboard();
+        return;
+    }
+
     try {
-        const token = sessionStorage.getItem('rm_token');
-        const headers = token ? { 'Authorization': 'Bearer ' + token } : {};
+        const headers = { 'Authorization': 'Bearer ' + token };
         const resp = await fetch('/api/prediction-stats', { headers });
         if (resp.status === 401) {
             clearTokenAndRedirect();
             return;
         }
-        if (resp.ok) {
-            const data = await resp.json();
-            const totalEl = document.getElementById('totalPredictions');
-            if (totalEl) {
-                totalEl.textContent = (data.total_predictions !== null && data.total_predictions !== undefined)
-                    ? data.total_predictions.toLocaleString()
-                    : 'n/a';
-            }
-            const avgEl = document.getElementById('avgRiskScore');
-            if (avgEl) {
-                avgEl.textContent = (data.average_risk_score !== null && data.average_risk_score !== undefined)
-                    ? data.average_risk_score.toFixed(2)
-                    : 'n/a';
-            }
-            const highPctEl = document.getElementById('highRiskPct');
-            if (highPctEl) {
-                highPctEl.textContent = (data.high_risk_percentage !== null && data.high_risk_percentage !== undefined)
-                    ? data.high_risk_percentage.toFixed(1) + '%'
-                    : 'n/a';
-            }
-            const accEl = document.getElementById('modelAccuracy');
-            if (accEl) {
-                if (data.model_accuracy !== null && data.model_accuracy !== undefined) {
-                    const accVal = data.model_accuracy <= 1 ? (data.model_accuracy * 100) : data.model_accuracy;
-                    accEl.textContent = accVal.toFixed(1) + '%';
-                } else {
-                    accEl.textContent = 'n/a';
-                }
+        if (!resp.ok) {
+            setDashboardStatsUnavailable();
+            showDashboardChartMessage('Failed to load prediction statistics.');
+            showNotification('Failed to load prediction statistics.', 'danger');
+            return;
+        }
+
+        const data = await resp.json();
+        const isFiniteNum = (v) => typeof v === 'number' && Number.isFinite(v);
+
+        const totalEl = document.getElementById('totalPredictions');
+        if (totalEl) {
+            totalEl.textContent = isFiniteNum(data.total_predictions)
+                ? data.total_predictions.toLocaleString()
+                : 'n/a';
+        }
+        const avgEl = document.getElementById('avgRiskScore');
+        if (avgEl) {
+            avgEl.textContent = isFiniteNum(data.average_risk_score)
+                ? data.average_risk_score.toFixed(2)
+                : 'n/a';
+        }
+        const highPctEl = document.getElementById('highRiskPct');
+        if (highPctEl) {
+            highPctEl.textContent = isFiniteNum(data.high_risk_percentage)
+                ? data.high_risk_percentage.toFixed(1) + '%'
+                : 'n/a';
+        }
+        const accEl = document.getElementById('modelAccuracy');
+        if (accEl) {
+            if (isFiniteNum(data.model_accuracy)) {
+                const accVal = data.model_accuracy <= 1 ? (data.model_accuracy * 100) : data.model_accuracy;
+                accEl.textContent = accVal.toFixed(1) + '%';
+            } else {
+                accEl.textContent = 'n/a';
             }
         }
+
+        const counts = data.data && data.data.risk_level_counts;
+        if (data.total_predictions === 0) {
+            showDashboardChartMessage('No predictions yet');
+        } else if (counts && typeof counts === 'object' && !Array.isArray(counts)) {
+            updateRiskDistributionChart(counts);
+        } else {
+            showDashboardChartMessage('Risk distribution data is unavailable.');
+        }
     } catch (e) {
-        console.warn('Dashboard stats API not reachable');
+        setDashboardStatsUnavailable();
+        showDashboardChartMessage('Failed to load prediction statistics.');
+        showNotification('Failed to load prediction statistics.', 'danger');
     }
 }
 
