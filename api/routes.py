@@ -8,7 +8,6 @@ and SHAP explainability summaries.
 import json
 import logging
 import os
-import pickle
 from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
@@ -20,6 +19,8 @@ from auth import token_required
 from database import log_prediction
 
 logger = logging.getLogger(__name__)
+
+SAVE_ERROR_MESSAGE = "Prediction generated successfully but could not be saved."
 
 api_bp = Blueprint('api', __name__, url_prefix='/api')
 
@@ -39,12 +40,8 @@ def _load_model():
     if not os.path.isfile(model_path):
         logger.warning("Model file not found: %s", model_path)
         return None
-    try:
-        import joblib
-        _model = joblib.load(model_path)
-    except Exception:
-        with open(model_path, 'rb') as fh:
-            _model = pickle.load(fh)
+    import joblib
+    _model = joblib.load(model_path)
     logger.info("Loaded model from %s", model_path)
     return _model
 
@@ -58,12 +55,8 @@ def _load_preprocessor():
     if not os.path.isfile(pp_path):
         logger.warning("Preprocessor file not found: %s", pp_path)
         return None
-    try:
-        import joblib
-        _preprocessor = joblib.load(pp_path)
-    except Exception:
-        with open(pp_path, 'rb') as fh:
-            _preprocessor = pickle.load(fh)
+    import joblib
+    _preprocessor = joblib.load(pp_path)
     logger.info("Loaded preprocessor from %s", pp_path)
     return _preprocessor
 
@@ -192,25 +185,40 @@ def predict(current_user: Dict[str, str]):
         return jsonify({"status": "error", "data": None, "message": str(exc)}), 503
 
     # Log to database
+    prediction_saved = True
+    save_error = None
     try:
         db_path = current_app.config['DATABASE_URI']
         log_prediction(db_path, validated, result["risk_score"],
                        result["risk_level"], result.get("shap_explanation"))
     except Exception as exc:
         logger.error("Failed to log prediction to DB: %s", exc)
+        prediction_saved = False
+        save_error = SAVE_ERROR_MESSAGE
+
+    result["prediction_saved"] = prediction_saved
+    if not prediction_saved:
+        result["save_error"] = save_error
 
     response_payload = {
-        "status": "success",
+        "status": "success" if prediction_saved else "partial_success",
         "data": result,
         "risk_score": result["risk_score"],
         "risk_level": result["risk_level"],
         "shap_available": result["shap_available"],
         "shap_explanation": result.get("shap_explanation"),
         "average_of_xgboost_and_lightgbm_shap_values": result.get("shap_explanation"),
-        "message": "Prediction completed"
+        "prediction_saved": prediction_saved,
+        "message": (
+            "Prediction completed"
+            if prediction_saved
+            else "Prediction completed, but failed to save to database"
+        ),
     }
     if not result["shap_available"]:
         response_payload["shap_error"] = result.get("shap_error")
+    if not prediction_saved:
+        response_payload["save_error"] = save_error
 
     return jsonify(response_payload), 200
 
@@ -248,20 +256,26 @@ def batch_predict(current_user: Dict[str, str]):
 
     results = []
     errors = []
+    save_failures = 0
 
     for idx, item in enumerate(body):
         try:
             validated = validate_prediction_input(item)
             result = _predict_single(validated)
-            results.append(result)
 
             # Log each prediction
             try:
                 db_path = current_app.config['DATABASE_URI']
                 log_prediction(db_path, validated, result["risk_score"],
                                result["risk_level"], result.get("shap_explanation"))
+                result["prediction_saved"] = True
             except Exception as exc:
                 logger.error("Failed to log batch prediction %d: %s", idx, exc)
+                result["prediction_saved"] = False
+                result["save_error"] = SAVE_ERROR_MESSAGE
+                save_failures += 1
+
+            results.append(result)
 
         except ValueError as exc:
             errors.append({"index": idx, "error": str(exc)})
@@ -272,10 +286,15 @@ def batch_predict(current_user: Dict[str, str]):
     if errors:
         response_data["errors"] = errors
 
+    status = "partial_success" if save_failures > 0 else "success"
+    message = f"Batch prediction completed: {len(results)} succeeded, {len(errors)} failed"
+    if save_failures > 0:
+        message += f", {save_failures} failed to save"
+
     return jsonify({
-        "status": "success",
+        "status": status,
         "data": response_data,
-        "message": f"Batch prediction completed: {len(results)} succeeded, {len(errors)} failed",
+        "message": message,
     }), 200
 
 

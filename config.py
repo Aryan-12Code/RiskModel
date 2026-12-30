@@ -16,6 +16,24 @@ load_dotenv()
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 
 
+def get_cors_origins():
+    """Parse allowed CORS origins from the CORS_ORIGINS environment variable."""
+    return [
+        origin.strip()
+        for origin in os.environ.get('CORS_ORIGINS', '').split(',')
+        if origin.strip()
+    ]
+
+
+def get_run_config():
+    """Return server run configuration from environment variables."""
+    return {
+        'debug': os.environ.get('FLASK_DEBUG') == '1',
+        'host': os.environ.get('FLASK_HOST', '127.0.0.1'),
+        'port': 5000,
+    }
+
+
 class Config:
     """Base configuration class with default settings."""
 
@@ -46,6 +64,9 @@ class Config:
 
     # JWT settings
     JWT_EXPIRATION_HOURS = 24
+
+    # CORS (empty disables cross-origin access)
+    CORS_ORIGINS = get_cors_origins()
 
     # Logging
     LOG_LEVEL = 'INFO'

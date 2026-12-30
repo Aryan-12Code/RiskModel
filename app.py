@@ -15,7 +15,7 @@ from flask_cors import CORS
 
 from api.routes import api_bp
 from auth import auth_bp
-from config import config_by_name
+from config import config_by_name, get_cors_origins, get_run_config
 from database import create_tables
 
 
@@ -85,8 +85,11 @@ def create_app(config_name: Optional[str] = None) -> Flask:
     _setup_logging(app)
     app.logger.info("Starting RiskModel app with '%s' configuration", config_name)
 
-    # CORS
-    CORS(app, resources={r"/api/*": {"origins": "*"}})
+    # CORS (only enabled when CORS_ORIGINS env var lists allowed origins)
+    cors_origins = get_cors_origins()
+    app.config['CORS_ORIGINS'] = cors_origins
+    if cors_origins:
+        CORS(app, resources={r"/api/*": {"origins": cors_origins}})
 
     # Database
     create_tables(app.config['DATABASE_URI'])
@@ -170,5 +173,6 @@ def create_app(config_name: Optional[str] = None) -> Flask:
 # Direct execution
 # ------------------------------------------------------------------
 if __name__ == '__main__':
+    cfg = get_run_config()
     application = create_app()
-    application.run(host='0.0.0.0', port=5000, debug=True)
+    application.run(debug=cfg['debug'], host=cfg['host'], port=cfg['port'])

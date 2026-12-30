@@ -6,6 +6,7 @@ it is passed to the prediction pipeline.
 """
 
 import logging
+import math
 from typing import Any, Dict
 
 logger = logging.getLogger(__name__)
@@ -71,7 +72,7 @@ def validate_prediction_input(data: Dict[str, Any]) -> Dict[str, Any]:
         value = data[field]
 
         # Type check
-        if not isinstance(value, rules["type"]):
+        if isinstance(value, bool) or not isinstance(value, rules["type"]):
             expected = " or ".join(t.__name__ for t in rules["type"])
             errors.append(
                 f"Field '{field}' must be of type {expected}, "
@@ -91,6 +92,11 @@ def validate_prediction_input(data: Dict[str, Any]) -> Dict[str, Any]:
 
         # Range checks for numerics
         if isinstance(value, (int, float)):
+            if not math.isfinite(value):
+                errors.append(
+                    f"Field '{field}' must be a finite number, got {value}"
+                )
+                continue
             min_val = rules.get("min")
             max_val = rules.get("max")
             if min_val is not None and value < min_val:
