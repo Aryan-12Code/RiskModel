@@ -33,19 +33,12 @@ VALID_APPLICANT = {
 
 
 @pytest.fixture
-def client():
-    """Create a Flask test client using the testing configuration."""
-    from app import create_app
+def client(app_factory):
+    """Create a Flask test client with an isolated temporary database."""
     from auth import create_user
-    from database import create_tables
 
-    app = create_app('testing')
-    app.config['TESTING'] = True
-    create_tables(app.config['DATABASE_URI'])
-    try:
-        create_user(app.config['DATABASE_URI'], 'admin', 'admin123', 'admin')
-    except ValueError:
-        pass
+    app = app_factory('testing')
+    create_user(app.config['DATABASE_URI'], 'admin', 'admin123', 'admin')
 
     with app.test_client() as test_client:
         yield test_client

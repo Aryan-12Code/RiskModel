@@ -25,7 +25,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-def main():
+def main(models_dir='models', reports_dir='reports', shap_dir='static/shap'):
     """Run the full model training pipeline."""
     start_time = time.time()
 
@@ -34,9 +34,9 @@ def main():
     logger.info("=" * 60)
 
     # Ensure output directories exist
-    os.makedirs('models', exist_ok=True)
-    os.makedirs('reports', exist_ok=True)
-    os.makedirs('static/shap', exist_ok=True)
+    os.makedirs(models_dir, exist_ok=True)
+    os.makedirs(reports_dir, exist_ok=True)
+    os.makedirs(shap_dir, exist_ok=True)
 
     # ------------------------------------------------------------------
     # Step 1: Load and preprocess data
@@ -53,7 +53,13 @@ def main():
     df = load_data(data_path)
     logger.info(f"  Loaded {len(df)} rows, {len(df.columns)} columns")
 
-    X_train, X_test, y_train, y_test, preprocessor = preprocess_data(df)
+    X_train, X_test, y_train, y_test, preprocessor = preprocess_data(
+        df, save_preprocessor=False
+    )
+    import joblib
+    preprocessor_path = os.path.join(models_dir, 'preprocessor.pkl')
+    joblib.dump(preprocessor, preprocessor_path)
+    logger.info("  Preprocessor saved to %s", preprocessor_path)
     logger.info(f"  Training set: {X_train.shape}")
     logger.info(f"  Test set:     {X_test.shape}")
     logger.info(f"  Class distribution (train): "
@@ -127,13 +133,13 @@ def main():
                      f"F1={metrics.get('f1_score', 0):.4f}")
 
     # Save models
-    save_model(xgb_model, os.path.join('models', 'xgboost_model.pkl'))
-    save_model(lgbm_model, os.path.join('models', 'lightgbm_model.pkl'))
-    save_model(ensemble_model, os.path.join('models', 'ensemble_model.pkl'))
-    logger.info("  Models saved to models/")
+    save_model(xgb_model, os.path.join(models_dir, 'xgboost_model.pkl'))
+    save_model(lgbm_model, os.path.join(models_dir, 'lightgbm_model.pkl'))
+    save_model(ensemble_model, os.path.join(models_dir, 'ensemble_model.pkl'))
+    logger.info("  Models saved to %s/", models_dir)
 
     # Save evaluation report
-    report_path = os.path.join('reports', 'model_evaluation.txt')
+    report_path = os.path.join(reports_dir, 'model_evaluation.txt')
     with open(report_path, 'w') as f:
         f.write("RiskModel — Model Evaluation Report\n")
         f.write("=" * 50 + "\n\n")
@@ -151,7 +157,7 @@ def main():
     logger.info(f"  Evaluation report saved to {report_path}")
 
     # Save metrics JSON
-    metrics_json_path = os.path.join('reports', 'metrics.json')
+    metrics_json_path = os.path.join(reports_dir, 'metrics.json')
     metrics_data = {
         "xgboost": {
             "accuracy": results["XGBoost"]["accuracy"],
@@ -205,9 +211,9 @@ def main():
         ensemble_model,
         X_test,
         feature_names,
-        output_dir='static/shap'
+        output_dir=shap_dir
     )
-    logger.info("  SHAP plots saved to static/shap/")
+    logger.info("  SHAP plots saved to %s/", shap_dir)
 
     # ------------------------------------------------------------------
     # Summary

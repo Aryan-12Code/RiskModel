@@ -9,8 +9,9 @@ import os
 
 from dotenv import load_dotenv
 
-# Load .env before any Config class reads os.environ
-load_dotenv()
+# Load .env before any Config class reads os.environ (skipped during tests)
+if os.environ.get('RISKMODEL_SKIP_DOTENV') != '1':
+    load_dotenv()
 
 # Base directory of the project
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))

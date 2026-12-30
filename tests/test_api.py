@@ -11,21 +11,12 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 
 
 @pytest.fixture
-def client():
-    """Create a Flask test client."""
-    from app import create_app
+def client(app_factory):
+    """Create a Flask test client with an isolated temporary database."""
+    app = app_factory('testing')
 
-    app = create_app('testing')
-    app.config['TESTING'] = True
-
-    # Ensure users table exists and seed a test user
-    from database import create_tables
-    create_tables(app.config['DATABASE_URI'])
     from auth import create_user
-    try:
-        create_user(app.config['DATABASE_URI'], 'admin', 'admin123', 'admin')
-    except ValueError:
-        pass  # user already exists from a prior fixture invocation
+    create_user(app.config['DATABASE_URI'], 'admin', 'admin123', 'admin')
 
     with app.test_client() as client:
         yield client

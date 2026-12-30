@@ -23,7 +23,9 @@ def _setup_logging(app: Flask) -> None:
     """
     Configure application-wide logging.
 
-    Writes to both stdout and the configured log file.
+    Writes to both stdout and the configured log file in non-testing mode.
+    In testing mode, replaces any previous test-only handler to avoid
+    accumulating duplicate handlers across repeated create_app() calls.
 
     Args:
         app: The Flask application instance.
@@ -34,6 +36,22 @@ def _setup_logging(app: Flask) -> None:
     formatter = logging.Formatter(
         '[%(asctime)s] %(levelname)s in %(module)s: %(message)s'
     )
+
+    root_logger = logging.getLogger()
+
+    if app.config.get('TESTING'):
+        for handler in list(root_logger.handlers):
+            if getattr(handler, '_riskmodel_testing', False):
+                root_logger.removeHandler(handler)
+                handler.close()
+
+        file_handler = logging.FileHandler(log_file)
+        file_handler.setLevel(log_level)
+        file_handler.setFormatter(formatter)
+        file_handler._riskmodel_testing = True
+        root_logger.setLevel(log_level)
+        root_logger.addHandler(file_handler)
+        return
 
     # File handler
     file_handler = logging.FileHandler(log_file)
@@ -46,13 +64,15 @@ def _setup_logging(app: Flask) -> None:
     stream_handler.setFormatter(formatter)
 
     # Apply to the root logger so all modules pick it up
-    root_logger = logging.getLogger()
     root_logger.setLevel(log_level)
     root_logger.addHandler(file_handler)
     root_logger.addHandler(stream_handler)
 
 
-def create_app(config_name: Optional[str] = None) -> Flask:
+def create_app(
+    config_name: Optional[str] = None,
+    config_overrides: Optional[dict] = None,
+) -> Flask:
     """
     Application factory for the RiskModel Flask app.
 
@@ -60,6 +80,8 @@ def create_app(config_name: Optional[str] = None) -> Flask:
         config_name: One of 'development', 'production', 'testing'.
             Defaults to the FLASK_ENV environment variable or
             'development'.
+        config_overrides: Optional dict of config values applied before
+            logging and database initialization.
 
     Returns:
         Configured Flask application instance.
@@ -72,6 +94,8 @@ def create_app(config_name: Optional[str] = None) -> Flask:
     # Load configuration
     config_class = config_by_name.get(config_name, config_by_name['default'])
     app.config.from_object(config_class)
+    if config_overrides:
+        app.config.update(config_overrides)
 
     # Require SECRET_KEY outside of testing
     if not app.config.get('TESTING') and not app.config.get('SECRET_KEY'):

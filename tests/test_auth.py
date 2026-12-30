@@ -74,16 +74,11 @@ class TestDatabaseAuth:
 
     @pytest.fixture(autouse=True)
     def _app(self, tmp_path):
-        """Create a testing app with a temp database."""
+        """Create a testing app with a temp database configured before table creation."""
         from app import create_app
 
         db_path = str(tmp_path / 'test_auth.db')
-        app = create_app('testing')
-        app.config['DATABASE_URI'] = db_path
-
-        # Create tables (including users table)
-        from database import create_tables
-        create_tables(db_path)
+        app = create_app('testing', config_overrides={'DATABASE_URI': db_path})
 
         self.app = app
         self.db_path = db_path

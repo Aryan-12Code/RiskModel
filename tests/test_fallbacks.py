@@ -102,20 +102,17 @@ def test_train_model_fails_if_shap_fails(monkeypatch, tmp_path):
     from src.data_preprocessing import preprocess_data as real_preprocess
     monkeypatch.setattr("src.data_preprocessing.preprocess_data", lambda df, *args, **kw: real_preprocess(df, *args, **{**kw, "save_preprocessor": False}))
 
-    real_open = open
-    def safe_open(file, *args, **kwargs):
-        if 'reports' in str(file):
-            return real_open(os.path.join(str(tmp_path), os.path.basename(file)), *args, **kwargs)
-        return real_open(file, *args, **kwargs)
-    monkeypatch.setattr("builtins.open", safe_open)
-
     def failing_shap(*args, **kwargs):
         raise RuntimeError("SHAP generation failed")
 
     monkeypatch.setattr(src.explainability, "generate_shap_plots", failing_shap)
 
     with pytest.raises(RuntimeError, match="SHAP generation failed"):
-        train_model.main()
+        train_model.main(
+            models_dir=str(tmp_path / "models"),
+            reports_dir=str(tmp_path / "reports"),
+            shap_dir=str(tmp_path / "shap"),
+        )
 
 
 def test_train_model_fails_if_ensemble_cv_fails(monkeypatch, tmp_path):
@@ -136,13 +133,8 @@ def test_train_model_fails_if_ensemble_cv_fails(monkeypatch, tmp_path):
     from src.data_preprocessing import preprocess_data as real_preprocess
     monkeypatch.setattr("src.data_preprocessing.preprocess_data", lambda df, *args, **kw: real_preprocess(df, *args, **{**kw, "save_preprocessor": False}))
 
-    temp_metrics_path = tmp_path / "metrics.json"
-    real_open = open
-    def safe_open(file, *args, **kwargs):
-        if 'reports' in str(file):
-            return real_open(os.path.join(str(tmp_path), os.path.basename(file)), *args, **kwargs)
-        return real_open(file, *args, **kwargs)
-    monkeypatch.setattr("builtins.open", safe_open)
+    temp_reports_dir = tmp_path / "reports"
+    temp_metrics_path = temp_reports_dir / "metrics.json"
 
     def failing_cv(*args, **kwargs):
         raise RuntimeError("Ensemble cross_val_score failed")
@@ -150,7 +142,11 @@ def test_train_model_fails_if_ensemble_cv_fails(monkeypatch, tmp_path):
     monkeypatch.setattr("sklearn.model_selection.cross_val_score", failing_cv)
 
     with pytest.raises(RuntimeError, match="Ensemble cross_val_score failed"):
-        train_model.main()
+        train_model.main(
+            models_dir=str(tmp_path / "models"),
+            reports_dir=str(temp_reports_dir),
+            shap_dir=str(tmp_path / "shap"),
+        )
 
     assert not temp_metrics_path.exists()
 
