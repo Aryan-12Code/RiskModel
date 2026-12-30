@@ -254,13 +254,13 @@ function displayPredictionResults(data) {
     }
 
     // Render SHAP chart
-    renderShapChart(data.shap_explanation);
+    renderShapChart(data.shap_explanation, data.shap_available, data.shap_error);
 
     // Render top factors list
     renderTopFactors(data.shap_explanation);
 }
 
-function renderShapChart(shapData) {
+function renderShapChart(shapData, shapAvailable = true, shapError = null) {
     const canvas = document.getElementById('shapChart');
     if (!canvas) return;
 
@@ -269,9 +269,16 @@ function renderShapChart(shapData) {
         shapChartInstance = null;
     }
 
+    // Handle being passed data object directly or shapData dict
+    if (shapData && typeof shapData === 'object' && 'shap_available' in shapData) {
+        shapAvailable = shapData.shap_available;
+        shapError = shapData.shap_error || shapError;
+        shapData = shapData.shap_explanation;
+    }
+
     let msgEl = document.getElementById('shapUnavailableMsg');
 
-    if (!shapData || Object.keys(shapData).length === 0) {
+    if (shapAvailable === false || !shapData || Object.keys(shapData).length === 0) {
         canvas.style.display = 'none';
         if (!msgEl) {
             msgEl = document.createElement('div');
@@ -279,7 +286,11 @@ function renderShapChart(shapData) {
             msgEl.className = 'text-center text-muted py-4';
             canvas.parentElement.appendChild(msgEl);
         }
-        msgEl.textContent = 'SHAP explanation not available';
+        if (shapAvailable === false && shapError) {
+            msgEl.textContent = `SHAP explanation not available: ${shapError}`;
+        } else {
+            msgEl.textContent = 'SHAP explanation not available';
+        }
         msgEl.style.display = 'block';
         return;
     }
@@ -303,7 +314,7 @@ function renderShapChart(shapData) {
         data: {
             labels: labels,
             datasets: [{
-                label: 'SHAP Value (Impact on Default Risk)',
+                label: 'average of XGBoost and LightGBM SHAP values',
                 data: values,
                 backgroundColor: colors,
                 borderRadius: 4

@@ -223,3 +223,60 @@ class TestCVLeakageAndEnsembleFix:
         assert isinstance(lgb_params, dict)
         assert any(k.startswith("clf__") for k in lgb_params)
 
+
+class TestComputeEnsembleShap:
+    """Tests for compute_ensemble_shap."""
+
+    def test_compute_ensemble_shap_equals_manual_mean(self):
+        """Verify compute_ensemble_shap equals manual mean of base models' TreeExplainer values."""
+        import joblib
+        import shap
+        from src.explainability import compute_ensemble_shap
+        from src.data_preprocessing import load_data, preprocess_data
+
+        model = joblib.load("models/ensemble_model.pkl")
+        df = load_data(DATA_PATH)
+        _, X_test, _, _, _ = preprocess_data(df, save_preprocessor=False)
+        X_sample = X_test[:5]
+
+        sv_ensemble = compute_ensemble_shap(model, X_sample)
+
+        sv0 = shap.TreeExplainer(model.estimators_[0]).shap_values(X_sample)
+        if isinstance(sv0, list):
+            sv0 = sv0[1]
+
+        sv1 = shap.TreeExplainer(model.estimators_[1]).shap_values(X_sample)
+        if isinstance(sv1, list):
+            sv1 = sv1[1]
+
+        manual_mean = (sv0 + sv1) / 2.0
+        np.testing.assert_allclose(sv_ensemble, manual_mean, rtol=1e-5, atol=1e-5)
+
+    def test_compute_ensemble_shap_one_column_per_feature_name(self):
+        """Verify compute_ensemble_shap output has one column per preprocessed feature name."""
+        import joblib
+        from src.explainability import compute_ensemble_shap
+        from src.data_preprocessing import get_feature_names
+
+        model = joblib.load("models/ensemble_model.pkl")
+        preprocessor = joblib.load("models/preprocessor.pkl")
+        feature_names = get_feature_names(preprocessor)
+
+        X_sample = np.zeros((3, len(feature_names)))
+        sv_ensemble = compute_ensemble_shap(model, X_sample)
+
+        assert sv_ensemble.ndim == 2
+        assert sv_ensemble.shape[0] == 3
+        assert sv_ensemble.shape[1] == len(feature_names)
+
+    def test_compute_ensemble_shap_raises_type_error_for_plain_xgb(self):
+        """Verify compute_ensemble_shap raises TypeError for a plain XGBClassifier."""
+        import joblib
+        from src.explainability import compute_ensemble_shap
+
+        xgb_model = joblib.load("models/xgboost_model.pkl")
+        X_sample = np.zeros((2, 26))
+        with pytest.raises(TypeError):
+            compute_ensemble_shap(xgb_model, X_sample)
+
+

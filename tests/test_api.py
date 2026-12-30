@@ -146,6 +146,63 @@ class TestPredictEndpoint:
         )
         assert response.status_code == 200
 
+    def test_predict_returns_shap_available_true_and_feature_keys(self, client, auth_token):
+        """POST /api/predict with token returns shap_available true and matching feature keys."""
+        import joblib
+        from src.data_preprocessing import get_feature_names
+
+        preprocessor = joblib.load("models/preprocessor.pkl")
+        expected_features = list(get_feature_names(preprocessor))
+
+        headers = {
+            'Content-Type': 'application/json',
+            'Authorization': f'Bearer {auth_token}'
+        }
+        response = client.post(
+            '/api/predict',
+            data=json.dumps(VALID_APPLICANT),
+            headers=headers
+        )
+        assert response.status_code == 200
+        res_data = json.loads(response.data)
+
+        shap_available = res_data.get('shap_available', res_data.get('data', {}).get('shap_available'))
+        assert shap_available is True
+
+        shap_explanation = res_data.get('shap_explanation', res_data.get('data', {}).get('shap_explanation'))
+        assert isinstance(shap_explanation, dict)
+        assert set(shap_explanation.keys()) == set(expected_features)
+        assert len(shap_explanation) == len(expected_features)
+
+    def test_predict_with_shap_failure_returns_200_and_shap_available_false(self, client, auth_token, monkeypatch):
+        """With compute_ensemble_shap patched to raise, predict returns 200, shap_available false and non-empty shap_error."""
+        import src.explainability
+
+        def failing_ensemble_shap(*args, **kwargs):
+            raise RuntimeError("Ensemble SHAP exploded")
+
+        monkeypatch.setattr(src.explainability, "compute_ensemble_shap", failing_ensemble_shap, raising=False)
+        monkeypatch.setattr("api.routes.compute_ensemble_shap", failing_ensemble_shap, raising=False)
+
+        headers = {
+            'Content-Type': 'application/json',
+            'Authorization': f'Bearer {auth_token}'
+        }
+        response = client.post(
+            '/api/predict',
+            data=json.dumps(VALID_APPLICANT),
+            headers=headers
+        )
+        assert response.status_code == 200
+        res_data = json.loads(response.data)
+
+        shap_available = res_data.get('shap_available', res_data.get('data', {}).get('shap_available'))
+        assert shap_available is False
+
+        shap_error = res_data.get('shap_error', res_data.get('data', {}).get('shap_error'))
+        assert shap_error is not None
+        assert len(str(shap_error).strip()) > 0
+
 
 class TestPredictionHistoryEndpoint:
     """Tests for the prediction history endpoint."""

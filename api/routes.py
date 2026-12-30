@@ -85,7 +85,8 @@ def _predict_single(data: Dict[str, Any]) -> Dict[str, Any]:
         data: Validated applicant feature dictionary.
 
     Returns:
-        Dict with risk_score, risk_level, and shap_explanation.
+        Dict with risk_score, risk_level, shap_available, shap_explanation
+        (average of XGBoost and LightGBM SHAP values), and optional shap_error.
 
     Raises:
         RuntimeError: If the model or preprocessor is not available.
@@ -105,24 +106,16 @@ def _predict_single(data: Dict[str, Any]) -> Dict[str, Any]:
     risk_score = float(probabilities[1])  # probability of default (class 1)
     risk_level = _classify_risk(risk_score)
 
-    # SHAP explanation (best-effort)
-    shap_explanation: Optional[Dict[str, float]] = None
-    try:
-        import shap
-        tree_model = model
-        if hasattr(model, 'estimators_') and len(model.estimators_) > 0:
-            tree_model = model.estimators_[0]
-        elif hasattr(model, 'named_estimators_') and 'xgboost' in model.named_estimators_:
-            tree_model = model.named_estimators_['xgboost']
+    # SHAP explanation (average of XGBoost and LightGBM SHAP values)
+    from src.explainability import compute_ensemble_shap
 
-        explainer = shap.TreeExplainer(tree_model)
-        shap_values = explainer.shap_values(X_transformed)
-        if isinstance(shap_values, list):
-            sv = shap_values[1][0]
-        elif isinstance(shap_values, np.ndarray) and shap_values.ndim > 1:
-            sv = shap_values[0]
-        else:
-            sv = shap_values
+    shap_explanation: Optional[Dict[str, float]] = None
+    shap_available: bool = False
+    shap_error: Optional[str] = None
+
+    try:
+        raw_sv = compute_ensemble_shap(model, X_transformed)
+        sv = raw_sv[0] if raw_sv.ndim > 1 else raw_sv
 
         try:
             feature_names = preprocessor.get_feature_names_out()
@@ -133,14 +126,24 @@ def _predict_single(data: Dict[str, Any]) -> Dict[str, Any]:
             str(name): round(float(val), 6)
             for name, val in zip(feature_names, sv)
         }
+        shap_available = True
     except Exception as exc:
-        logger.debug("SHAP explanation unavailable: %s", exc)
+        logger.error("SHAP explanation failed: %s", exc)
+        shap_available = False
+        shap_error = str(exc)
+        shap_explanation = None
 
-    return {
+    res = {
         "risk_score": round(risk_score, 4),
         "risk_level": risk_level,
+        "shap_available": shap_available,
         "shap_explanation": shap_explanation,
+        "average_of_xgboost_and_lightgbm_shap_values": shap_explanation,
     }
+    if not shap_available:
+        res["shap_error"] = shap_error
+
+    return res
 
 
 # ---------------------------------------------------------------------------
@@ -159,7 +162,18 @@ def predict(current_user: Dict[str, str]):
     Response JSON:
         {
             "status": "success",
-            "data": {"risk_score": 0.42, "risk_level": "medium", "shap_explanation": {...}},
+            "data": {
+                "risk_score": 0.42,
+                "risk_level": "medium",
+                "shap_available": true,
+                "shap_explanation": {...},  # average of XGBoost and LightGBM SHAP values
+                "average_of_xgboost_and_lightgbm_shap_values": {...}
+            },
+            "risk_score": 0.42,
+            "risk_level": "medium",
+            "shap_available": true,
+            "shap_explanation": {...},
+            "average_of_xgboost_and_lightgbm_shap_values": {...},
             "message": "Prediction completed"
         }
     """
@@ -185,14 +199,20 @@ def predict(current_user: Dict[str, str]):
     except Exception as exc:
         logger.error("Failed to log prediction to DB: %s", exc)
 
-    return jsonify({
+    response_payload = {
         "status": "success",
         "data": result,
         "risk_score": result["risk_score"],
         "risk_level": result["risk_level"],
+        "shap_available": result["shap_available"],
         "shap_explanation": result.get("shap_explanation"),
+        "average_of_xgboost_and_lightgbm_shap_values": result.get("shap_explanation"),
         "message": "Prediction completed"
-    }), 200
+    }
+    if not result["shap_available"]:
+        response_payload["shap_error"] = result.get("shap_error")
+
+    return jsonify(response_payload), 200
 
 
 @api_bp.route('/batch-predict', methods=['POST'])

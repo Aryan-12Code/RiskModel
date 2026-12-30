@@ -11,6 +11,7 @@ import pickle
 
 import numpy as np
 import pandas as pd
+from sklearn.ensemble import VotingClassifier
 import shap
 import matplotlib
 matplotlib.use("Agg")  # non-interactive backend for server/CI environments
@@ -23,39 +24,58 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-def get_shap_values(model, X: np.ndarray) -> np.ndarray:
-    """Compute SHAP values for a dataset using TreeExplainer.
+def compute_ensemble_shap(ensemble, X: np.ndarray) -> np.ndarray:
+    """Compute average of XGBoost and LightGBM SHAP values for an ensemble.
 
-    Falls back to KernelExplainer when tree-based explanation is not available.
+    Calculates the mean of the TreeExplainer SHAP values (positive class, log-odds)
+    of every base estimator in ensemble.estimators_.
 
     Args:
-        model: Fitted model (tree-based preferred).
+        ensemble: Fitted VotingClassifier model containing base estimators.
+        X: Feature matrix of shape (n_samples, n_features).
+
+    Returns:
+        2-D array (n_samples x n_features) of average of XGBoost and LightGBM
+        SHAP values (positive class, log-odds).
+
+    Raises:
+        TypeError: If ensemble is not a VotingClassifier.
+    """
+    if not isinstance(ensemble, VotingClassifier):
+        raise TypeError(
+            f"Expected a VotingClassifier, got {type(ensemble).__name__}"
+        )
+
+    if hasattr(X, "ndim") and X.ndim == 1:
+        X = X.reshape(1, -1)
+
+    all_sv = []
+    for estimator in ensemble.estimators_:
+        explainer = shap.TreeExplainer(estimator)
+        sv = explainer.shap_values(X)
+        # Handle both return shapes of shap for binary LightGBM (list of two arrays or single array)
+        if isinstance(sv, list):
+            sv = sv[1]
+        all_sv.append(np.asarray(sv))
+
+    # Calculate average of XGBoost and LightGBM SHAP values
+    mean_sv = np.mean(all_sv, axis=0)
+    return mean_sv
+
+
+def get_shap_values(model, X: np.ndarray) -> np.ndarray:
+    """Compute average of XGBoost and LightGBM SHAP values for a dataset using TreeExplainer.
+
+    Args:
+        model: Fitted VotingClassifier ensemble model.
         X: Feature matrix.
 
     Returns:
-        SHAP values array of shape (n_samples, n_features).
+        SHAP values array of shape (n_samples, n_features) equal to the
+        average of XGBoost and LightGBM SHAP values.
     """
     logger.info("Computing SHAP values for %d samples", X.shape[0])
-    target_model = model
-    if hasattr(model, "estimators_") and len(model.estimators_) > 0:
-        target_model = model.estimators_[0]
-    elif hasattr(model, "named_estimators_") and "xgboost" in model.named_estimators_:
-        target_model = model.named_estimators_["xgboost"]
-
-    try:
-        explainer = shap.TreeExplainer(target_model)
-        sv = explainer.shap_values(X)
-        # For binary classifiers TreeExplainer may return a list; take class-1 values
-        if isinstance(sv, list):
-            sv = sv[1]
-    except Exception:
-        logger.warning("TreeExplainer failed; falling back to KernelExplainer (slower)")
-        background = shap.sample(X, min(100, X.shape[0]))
-        explainer = shap.KernelExplainer(model.predict_proba, background)
-        sv = explainer.shap_values(X)
-        if isinstance(sv, list):
-            sv = sv[1]
-    return sv
+    return compute_ensemble_shap(model, X)
 
 
 def explain_prediction(
@@ -71,7 +91,8 @@ def explain_prediction(
         feature_names: List of feature names.
 
     Returns:
-        Dictionary of {feature_name: shap_value} sorted by absolute contribution.
+        Dictionary of {feature_name: shap_value} sorted by absolute contribution,
+        representing the average of XGBoost and LightGBM SHAP values.
     """
     if X_single.ndim == 1:
         X_single = X_single.reshape(1, -1)
@@ -92,10 +113,11 @@ def generate_shap_plots(
     output_dir: str = "static/shap",
     max_display: int = 15,
 ) -> None:
-    """Generate and save SHAP summary, waterfall, and dependence plots.
+    """Generate and save SHAP summary, waterfall, and dependence plots
+    using the average of XGBoost and LightGBM SHAP values.
 
     Args:
-        model: Fitted model.
+        model: Fitted VotingClassifier ensemble model.
         X_test: Test feature matrix.
         feature_names: List of feature names.
         output_dir: Directory to write PNG files.
@@ -104,14 +126,14 @@ def generate_shap_plots(
     os.makedirs(output_dir, exist_ok=True)
     logger.info("Generating SHAP plots → %s", output_dir)
 
-    # Compute SHAP values
-    sv = get_shap_values(model, X_test)
-
+    # Compute SHAP values as average of XGBoost and LightGBM SHAP values
+    sv = compute_ensemble_shap(model, X_test)
 
     # --- Summary (bee-swarm) plot ---
     plt.figure(figsize=(12, 8))
     shap.summary_plot(sv, X_test, feature_names=feature_names,
                       max_display=max_display, show=False)
+    plt.title("SHAP Summary (average of XGBoost and LightGBM SHAP values)")
     plt.tight_layout()
     plt.savefig(os.path.join(output_dir, "shap_summary.png"), dpi=150)
     plt.close()
@@ -121,38 +143,42 @@ def generate_shap_plots(
     plt.figure(figsize=(10, 6))
     shap.summary_plot(sv, X_test, feature_names=feature_names,
                       plot_type="bar", max_display=max_display, show=False)
+    plt.title("SHAP Feature Importance (average of XGBoost and LightGBM SHAP values)")
     plt.tight_layout()
     plt.savefig(os.path.join(output_dir, "shap_bar.png"), dpi=150)
     plt.close()
     logger.info("Saved shap_bar.png")
 
     # --- Waterfall plot for the first test sample ---
-    try:
-        target_model = model
-        if hasattr(model, "estimators_") and len(model.estimators_) > 0:
-            target_model = model.estimators_[0]
-        elif hasattr(model, "named_estimators_") and "xgboost" in model.named_estimators_:
-            target_model = model.named_estimators_["xgboost"]
+    expected_values = []
+    for est in model.estimators_:
+        expl = shap.TreeExplainer(est)
+        ev = expl.expected_value
+        if isinstance(ev, (list, np.ndarray)):
+            ev = ev[1] if len(ev) > 1 else ev[0]
+        expected_values.append(float(ev))
+    mean_expected_value = float(np.mean(expected_values))
 
-        explainer = shap.TreeExplainer(target_model)
-        explanation = explainer(X_test[:1])
-        if hasattr(explanation, "values") and explanation.values.ndim == 3:
-            explanation = explanation[:, :, 1]
-        explanation.feature_names = feature_names
-        plt.figure(figsize=(10, 8))
-        shap.plots.waterfall(explanation[0], max_display=max_display, show=False)
-        plt.tight_layout()
-        plt.savefig(os.path.join(output_dir, "shap_waterfall.png"), dpi=150)
-        plt.close()
-        logger.info("Saved shap_waterfall.png")
-    except Exception as exc:
-        logger.warning("Waterfall plot skipped: %s", exc)
+    explanation = shap.Explanation(
+        values=sv[0],
+        base_values=mean_expected_value,
+        data=X_test[0] if isinstance(X_test, np.ndarray) else np.asarray(X_test)[0],
+        feature_names=feature_names,
+    )
+    plt.figure(figsize=(10, 8))
+    shap.plots.waterfall(explanation, max_display=max_display, show=False)
+    plt.title("SHAP Waterfall (average of XGBoost and LightGBM SHAP values)")
+    plt.tight_layout()
+    plt.savefig(os.path.join(output_dir, "shap_waterfall.png"), dpi=150)
+    plt.close()
+    logger.info("Saved shap_waterfall.png")
 
     # --- Dependence plot for the top feature ---
     mean_abs_shap = np.abs(sv).mean(axis=0)
     top_idx = int(np.argmax(mean_abs_shap))
     plt.figure(figsize=(8, 6))
     shap.dependence_plot(top_idx, sv, X_test, feature_names=feature_names, show=False)
+    plt.title(f"SHAP Dependence: {feature_names[top_idx]} (average of XGBoost and LightGBM SHAP values)")
     plt.tight_layout()
     plt.savefig(os.path.join(output_dir, "shap_dependence_top.png"), dpi=150)
     plt.close()
@@ -169,8 +195,8 @@ if __name__ == "__main__":
     MODELS_DIR = os.path.join(PROJECT_ROOT, "models")
     DATA_PATH = os.path.join(PROJECT_ROOT, "data", "sample_credit_data.csv")
 
-    # Load model (prefer XGBoost for SHAP compatibility)
-    model_path = os.path.join(MODELS_DIR, "xgboost_model.pkl")
+    # Load model
+    model_path = os.path.join(MODELS_DIR, "ensemble_model.pkl")
     if not os.path.exists(model_path):
         logger.error("Model not found at %s — run model_training.py first", model_path)
         raise SystemExit(1)
