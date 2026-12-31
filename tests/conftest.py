@@ -101,10 +101,12 @@ def isolate_test_paths(tmp_path, monkeypatch):
     db_path = str(tmp_path / "test_riskmodel.db")
     log_path = str(tmp_path / "riskmodel.log")
     metrics_path = str(tmp_path / "metrics.json")
+    eval_report_path = str(tmp_path / "model_evaluation.txt")
 
     monkeypatch.setattr(TestingConfig, "DATABASE_URI", db_path)
     monkeypatch.setattr(TestingConfig, "LOG_FILE", log_path)
     monkeypatch.setattr(TestingConfig, "METRICS_PATH", metrics_path)
+    monkeypatch.setattr(TestingConfig, "EVALUATION_REPORT_PATH", eval_report_path)
 
     root_logger = logging.getLogger()
     original_level = root_logger.level
@@ -134,6 +136,7 @@ def app_factory(tmp_path):
             "DATABASE_URI": str(tmp_path / "test_riskmodel.db"),
             "LOG_FILE": str(tmp_path / "riskmodel.log"),
             "METRICS_PATH": str(tmp_path / "metrics.json"),
+            "EVALUATION_REPORT_PATH": str(tmp_path / "model_evaluation.txt"),
         }
         if config_overrides:
             defaults.update(config_overrides)

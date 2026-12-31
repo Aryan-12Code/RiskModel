@@ -56,6 +56,10 @@ class Config:
         'METRICS_PATH',
         os.path.join(BASE_DIR, 'reports', 'metrics.json')
     )
+    EVALUATION_REPORT_PATH = os.environ.get(
+        'EVALUATION_REPORT_PATH',
+        os.path.join(BASE_DIR, 'reports', 'model_evaluation.txt')
+    )
 
     # MLflow
     MLFLOW_TRACKING_URI = os.environ.get(
@@ -96,6 +100,7 @@ class TestingConfig(Config):
     DEBUG = True
     DATABASE_URI = os.path.join(BASE_DIR, 'test_riskmodel.db')
     METRICS_PATH = os.path.join(BASE_DIR, 'reports', 'test_metrics.json')
+    EVALUATION_REPORT_PATH = os.path.join(BASE_DIR, 'reports', 'test_model_evaluation.txt')
     LOG_LEVEL = 'DEBUG'
 
 

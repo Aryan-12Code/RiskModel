@@ -382,6 +382,7 @@ function createEnv({
         document.registerElement('avgRiskScore', 'h2', { textContent: 'n/a', parent: document.body });
         document.registerElement('highRiskPct', 'h2', { textContent: 'n/a', parent: document.body });
         document.registerElement('modelAccuracy', 'h2', { textContent: 'n/a', parent: document.body });
+        document.registerElement('modelAccuracyLabel', 'p', { textContent: 'Test Accuracy', parent: document.body });
         const chartParent = document.createElement('div');
         document.body.appendChild(chartParent);
         document.registerElement('riskDistributionChart', 'canvas', { parent: chartParent });
@@ -721,7 +722,8 @@ test('11. Authenticated dashboard displays actual API statistics', async () => {
                     total_predictions: 25,
                     average_risk_score: 0.44,
                     high_risk_percentage: 20.0,
-                    model_accuracy: 0.875,
+                    model_accuracy: 87.5,
+                    model_accuracy_label: 'Test Accuracy',
                     data: {
                         total_predictions: 25,
                         avg_risk_score: 0.44,
@@ -798,7 +800,7 @@ test('13. Empty database displays correct empty state', async () => {
                     total_predictions: 0,
                     average_risk_score: null,
                     high_risk_percentage: null,
-                    model_accuracy: 0.84,
+                    model_accuracy: 84.0,
                     data: {
                         total_predictions: 0,
                         avg_risk_score: null,
@@ -891,7 +893,7 @@ test('16. Dashboard initialization does not duplicate API requests', async () =>
                     total_predictions: 1,
                     average_risk_score: 0.3,
                     high_risk_percentage: 0,
-                    model_accuracy: 0.88,
+                    model_accuracy: 88.0,
                     data: { risk_level_counts: { low: 0, medium: 1, high: 0 } },
                 });
             }
@@ -979,4 +981,113 @@ test('19. Failed submissions restore form controls and hide stale prediction res
     assert.equal(env.document.getElementById('submitSpinner').classList.contains('d-none'), true);
     assert.equal(env.document.getElementById('loadingCard').classList.contains('d-none'), true);
     assert.equal(env.document.getElementById('resultsPlaceholder').classList.contains('d-none'), false);
+});
+
+// ============================================================================
+// TASK 10A: Genuine model evaluation metrics rendering
+// ============================================================================
+
+test('20. Dashboard displays 76.4% for API percentage 76.4 and dynamic label', async () => {
+    const env = createEnv({
+        page: 'dashboard',
+        sessionInit: { rm_token: 'valid-tok' },
+        fetchImpl: async (url) => {
+            if (url.startsWith('/api/prediction-stats')) {
+                return jsonResponse({
+                    status: 'success',
+                    total_predictions: 5,
+                    average_risk_score: 0.4,
+                    high_risk_percentage: 20.0,
+                    model_accuracy: 76.4,
+                    model_accuracy_label: 'Latest Evaluation Accuracy',
+                    data: { risk_level_counts: { low: 2, medium: 2, high: 1 } },
+                });
+            }
+            return jsonResponse({ status: 'success', data: [] });
+        },
+    });
+
+    env.document.dispatchDOMContentLoaded();
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.equal(env.document.getElementById('modelAccuracy').textContent, '76.4%');
+    assert.equal(env.document.getElementById('modelAccuracyLabel').textContent, 'Latest Evaluation Accuracy');
+});
+
+test('21. Dashboard renders 0.0% for zero accuracy and Not Available for null/invalid', async () => {
+    const envZero = createEnv({
+        page: 'dashboard',
+        sessionInit: { rm_token: 'valid-tok' },
+        fetchImpl: async (url) => {
+            if (url.startsWith('/api/prediction-stats')) {
+                return jsonResponse({
+                    status: 'success',
+                    total_predictions: 1,
+                    average_risk_score: 0.2,
+                    high_risk_percentage: 0,
+                    model_accuracy: 0,
+                    model_accuracy_label: 'Test Accuracy',
+                    data: { risk_level_counts: { low: 1, medium: 0, high: 0 } },
+                });
+            }
+            return jsonResponse({ status: 'success', data: [] });
+        },
+    });
+
+    envZero.document.dispatchDOMContentLoaded();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(envZero.document.getElementById('modelAccuracy').textContent, '0.0%');
+    assert.equal(envZero.document.getElementById('modelAccuracyLabel').textContent, 'Test Accuracy');
+
+    for (const badVal of [null, undefined, NaN, Infinity, -1, 101, '76.4', true]) {
+        const envBad = createEnv({
+            page: 'dashboard',
+            sessionInit: { rm_token: 'valid-tok' },
+            fetchImpl: async (url) => {
+                if (url.startsWith('/api/prediction-stats')) {
+                    return jsonResponse({
+                        status: 'success',
+                        total_predictions: 1,
+                        average_risk_score: 0.2,
+                        high_risk_percentage: 0,
+                        model_accuracy: badVal,
+                        data: { risk_level_counts: { low: 1, medium: 0, high: 0 } },
+                    });
+                }
+                return jsonResponse({ status: 'success', data: [] });
+            },
+        });
+
+        envBad.document.dispatchDOMContentLoaded();
+        await new Promise((r) => setTimeout(r, 10));
+        assert.equal(
+            envBad.document.getElementById('modelAccuracy').textContent,
+            'Not Available',
+            `expected Not Available for ${String(badVal)}`
+        );
+    }
+});
+
+test('22. Small percentage accuracy (0.5) renders as 0.5% instead of 50.0%', async () => {
+    const env = createEnv({
+        page: 'dashboard',
+        sessionInit: { rm_token: 'valid-tok' },
+        fetchImpl: async (url) => {
+            if (url.startsWith('/api/prediction-stats')) {
+                return jsonResponse({
+                    status: 'success',
+                    total_predictions: 1,
+                    average_risk_score: 0.2,
+                    high_risk_percentage: 0,
+                    model_accuracy: 0.5,
+                    data: { risk_level_counts: { low: 1, medium: 0, high: 0 } },
+                });
+            }
+            return jsonResponse({ status: 'success', data: [] });
+        },
+    });
+
+    env.document.dispatchDOMContentLoaded();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(env.document.getElementById('modelAccuracy').textContent, '0.5%');
 });

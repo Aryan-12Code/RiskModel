@@ -904,12 +904,19 @@ async function loadDashboardStats() {
                 : 'n/a';
         }
         const accEl = document.getElementById('modelAccuracy');
-        if (accEl) {
-            if (isFiniteNum(data.model_accuracy)) {
-                const accVal = data.model_accuracy <= 1 ? (data.model_accuracy * 100) : data.model_accuracy;
-                accEl.textContent = accVal.toFixed(1) + '%';
+        const accLabelEl = document.getElementById('modelAccuracyLabel');
+        if (accLabelEl) {
+            if (typeof data.model_accuracy_label === 'string' && data.model_accuracy_label.trim()) {
+                accLabelEl.textContent = data.model_accuracy_label.trim();
             } else {
-                accEl.textContent = 'n/a';
+                accLabelEl.textContent = 'Test Accuracy';
+            }
+        }
+        if (accEl) {
+            if (isFiniteNum(data.model_accuracy) && data.model_accuracy >= 0 && data.model_accuracy <= 100) {
+                accEl.textContent = data.model_accuracy.toFixed(1) + '%';
+            } else {
+                accEl.textContent = 'Not Available';
             }
         }
 

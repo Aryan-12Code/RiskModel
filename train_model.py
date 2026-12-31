@@ -135,7 +135,8 @@ def main(models_dir='models', reports_dir='reports', shap_dir='static/shap'):
     # Save models
     save_model(xgb_model, os.path.join(models_dir, 'xgboost_model.pkl'))
     save_model(lgbm_model, os.path.join(models_dir, 'lightgbm_model.pkl'))
-    save_model(ensemble_model, os.path.join(models_dir, 'ensemble_model.pkl'))
+    ensemble_model_path = os.path.join(models_dir, 'ensemble_model.pkl')
+    save_model(ensemble_model, ensemble_model_path)
     logger.info("  Models saved to %s/", models_dir)
 
     # Save evaluation report
@@ -156,48 +157,19 @@ def main(models_dir='models', reports_dir='reports', shap_dir='static/shap'):
             f.write("\n")
     logger.info(f"  Evaluation report saved to {report_path}")
 
-    # Save metrics JSON
+    # Save structured metrics JSON associated with the saved ensemble model
+    from src.metrics import build_metrics_payload
+
     metrics_json_path = os.path.join(reports_dir, 'metrics.json')
-    metrics_data = {
-        "xgboost": {
-            "accuracy": results["XGBoost"]["accuracy"],
-            "roc_auc": results["XGBoost"]["roc_auc"],
-            "cv_roc_auc": results["XGBoost"]["cv_roc_auc"],
-            "f1": results["XGBoost"]["f1_score"],
-            "f1_score": results["XGBoost"]["f1_score"],
-            "precision": results["XGBoost"]["precision"],
-            "recall": results["XGBoost"]["recall"],
-        },
-        "lightgbm": {
-            "accuracy": results["LightGBM"]["accuracy"],
-            "roc_auc": results["LightGBM"]["roc_auc"],
-            "cv_roc_auc": results["LightGBM"]["cv_roc_auc"],
-            "f1": results["LightGBM"]["f1_score"],
-            "f1_score": results["LightGBM"]["f1_score"],
-            "precision": results["LightGBM"]["precision"],
-            "recall": results["LightGBM"]["recall"],
-        },
-        "ensemble": {
-            "accuracy": results["Ensemble"]["accuracy"],
-            "roc_auc": results["Ensemble"]["roc_auc"],
-            "cv_roc_auc": results["Ensemble"]["cv_roc_auc"],
-            "f1": results["Ensemble"]["f1_score"],
-            "f1_score": results["Ensemble"]["f1_score"],
-            "precision": results["Ensemble"]["precision"],
-            "recall": results["Ensemble"]["recall"],
-        },
-        "accuracy": results["Ensemble"]["accuracy"],
-        "roc_auc": results["Ensemble"]["roc_auc"],
-        "cv_roc_auc": results["Ensemble"]["cv_roc_auc"],
-        "f1": results["Ensemble"]["f1_score"],
-        "f1_score": results["Ensemble"]["f1_score"],
-        "precision": results["Ensemble"]["precision"],
-        "recall": results["Ensemble"]["recall"],
-        "n_train": int(X_train.shape[0]),
-        "n_test": int(X_test.shape[0]),
-        "trained_at": datetime.now(timezone.utc).isoformat(),
-    }
-    with open(metrics_json_path, 'w') as f:
+    metrics_data = build_metrics_payload(
+        results=results,
+        n_train=int(X_train.shape[0]),
+        n_test=int(X_test.shape[0]),
+        model_path=ensemble_model_path,
+        evaluation_timestamp=datetime.now(timezone.utc).isoformat(),
+        source="training_pipeline",
+    )
+    with open(metrics_json_path, 'w', encoding='utf-8') as f:
         json.dump(metrics_data, f, indent=2)
     logger.info(f"  Metrics JSON saved to {metrics_json_path}")
 

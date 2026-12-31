@@ -261,7 +261,7 @@ class TestPredictionStatsEndpoint:
         response = client.get('/api/prediction-stats', headers=headers)
         assert response.status_code == 200
         data = json.loads(response.data)
-        assert data.get('model_accuracy') == 0.912
+        assert data.get('model_accuracy') == 91.2
 
         # Case 2: metrics file is missing
         client.application.config['METRICS_PATH'] = str(tmp_path / "nonexistent.json")

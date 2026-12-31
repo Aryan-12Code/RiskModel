@@ -17,6 +17,7 @@ from flask import Blueprint, current_app, jsonify, request
 from api.validators import validate_prediction_input
 from auth import token_required
 from database import log_prediction
+from src.metrics import load_model_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -330,24 +331,34 @@ def model_info():
         except AttributeError:
             features = None
 
-    # Read saved metrics from METRICS_PATH
-    metrics = None
-    metrics_path = current_app.config.get('METRICS_PATH')
-    if metrics_path and os.path.isfile(metrics_path):
-        with open(metrics_path, 'r') as fh:
-            metrics = json.load(fh)
+    # Read and validate saved metrics via reusable loader
+    metrics_result = load_model_metrics(
+        metrics_path=current_app.config.get('METRICS_PATH'),
+        model_path=current_app.config.get('MODEL_PATH'),
+        evaluation_report_path=current_app.config.get('EVALUATION_REPORT_PATH'),
+    )
+    metrics = metrics_result["metrics"]
 
-    message = "Model info retrieved" if metrics is not None else "Model info retrieved; metrics file not found"
+    if metrics_result["available"]:
+        message = "Model info retrieved"
+    else:
+        message = f"Model info retrieved; {metrics_result['error'] or 'metrics unavailable'}"
     return jsonify({
         "status": "success",
         "data": {
             "model_type": model_type,
             "features": features,
             "metrics": metrics,
+            "metrics_status": metrics_result["status"],
+            "accuracy_label": metrics_result["accuracy_label"],
+            "verified_active_model": metrics_result["verified_active_model"],
         },
         "model_type": model_type,
         "features": features,
         "metrics": metrics,
+        "metrics_status": metrics_result["status"],
+        "accuracy_label": metrics_result["accuracy_label"],
+        "verified_active_model": metrics_result["verified_active_model"],
         "message": message,
     }), 200
 
@@ -411,7 +422,18 @@ def prediction_history(current_user: Dict[str, str]):
 @api_bp.route('/prediction-stats', methods=['GET'])
 @token_required
 def prediction_stats(current_user: Dict[str, str]):
-    """Return aggregate prediction statistics for dashboard."""
+    """Return aggregate prediction statistics and genuine model accuracy for dashboard."""
+    # Load model evaluation metrics independently from database queries.
+    metrics_result = load_model_metrics(
+        metrics_path=current_app.config.get('METRICS_PATH'),
+        model_path=current_app.config.get('MODEL_PATH'),
+        evaluation_report_path=current_app.config.get('EVALUATION_REPORT_PATH'),
+    )
+    model_accuracy = metrics_result["ensemble_accuracy_pct"]
+    model_accuracy_label = metrics_result["accuracy_label"]
+    model_metrics_status = metrics_result["status"]
+    model_accuracy_verified = metrics_result["verified_active_model"]
+
     db_path = current_app.config['DATABASE_URI']
     from database import get_prediction_stats
     try:
@@ -420,20 +442,12 @@ def prediction_stats(current_user: Dict[str, str]):
         logger.error("Error retrieving prediction stats: %s", exc)
         return jsonify({
             "status": "error",
+            "model_accuracy": model_accuracy,
+            "model_accuracy_label": model_accuracy_label,
+            "model_metrics_status": model_metrics_status,
+            "model_accuracy_verified": model_accuracy_verified,
             "message": str(exc)
         }), 500
-
-    metrics_path = current_app.config.get('METRICS_PATH')
-    model_accuracy = None
-    if metrics_path and os.path.isfile(metrics_path):
-        with open(metrics_path, 'r') as fh:
-            metrics_data = json.load(fh)
-            if isinstance(metrics_data, dict):
-                ensemble_metrics = metrics_data.get('ensemble')
-                if isinstance(ensemble_metrics, dict) and 'accuracy' in ensemble_metrics:
-                    model_accuracy = ensemble_metrics['accuracy']
-                elif 'accuracy' in metrics_data:
-                    model_accuracy = metrics_data['accuracy']
 
     total = stats.get('total_predictions') or 0
     if total > 0:
@@ -451,6 +465,9 @@ def prediction_stats(current_user: Dict[str, str]):
         "average_risk_score": avg_score,
         "high_risk_percentage": high_pct,
         "model_accuracy": model_accuracy,
+        "model_accuracy_label": model_accuracy_label,
+        "model_metrics_status": model_metrics_status,
+        "model_accuracy_verified": model_accuracy_verified,
         "data": stats,
         "message": "Prediction stats retrieved"
     }), 200
