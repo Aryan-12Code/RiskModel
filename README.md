@@ -422,3 +422,37 @@ Missing or incompatible backgrounds and reconstruction errors above 1e-5
 disable explanations while preserving the prediction. Older history entries
 without metadata retain their original units. Existing static plots are
 unchanged until regenerated with the updated code.
+
+### Comparing models (Task 10D)
+
+Run `python -m scripts.compare_models` in the training environment.
+Add `--json` for full metrics. The command reads the four local model
+artifacts and the CSV without retraining, changing the dashboard or writing
+reports. Use files from the same training run. Reconstructing the seed-42
+split cannot establish which rows a historical model actually saw.
+
+On the synthetic 1,000-row test split (206 defaults), an isolated run with
+the pinned ML versions reproduced the [saved evaluation](reports/model_evaluation.txt).
+The following counts use each classifier's binary predict method.
+
+| Model | Accuracy | Precision | Recall | F1 | ROC-AUC | Brier (lower is better) | Missed defaults | False alarms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Always predict repayment | 79.4% | 0%* | 0% | 0 | 0.5000 | 0.2060 | 206 | 0 |
+| XGBoost | 78.2% | 47.22% | 49.51% | 0.4834 | 0.7506 | 0.1623 | 104 | 114 |
+| LightGBM | 81.4% | 56.17% | 44.17% | 0.4946 | 0.7605 | 0.1447 | 115 | 71 |
+| Soft voting | 79.8% | 51.06% | 46.60% | 0.4873 | 0.7573 | 0.1522 | 110 | 92 |
+
+*Precision is undefined with no positive predictions. The script displays zero.
+
+LightGBM leads on accuracy and precision. XGBoost catches the most defaults.
+The ensemble catches five more defaults than LightGBM at the cost of 21 extra
+false alarms. The LightGBM minus ensemble AUC gap was +0.0032 with a paired
+95% bootstrap interval of -0.0013 to +0.0078. This interval uses 2,000
+stratified resamples of the same test cases and excludes retraining variation.
+
+The dashboard uses different decision points. Flagging medium and high
+ensemble scores (at least 30%) catches 157 defaults with 324 false alarms.
+Flagging only high scores (at least 60%) catches 65 with 33 false alarms.
+Keep the existing demonstration model. Before changing it, define the cost
+of missed defaults and unnecessary reviews, compare candidates and thresholds
+on validation data, and confirm the choice on a fresh independent sample.
