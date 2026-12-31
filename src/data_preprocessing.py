@@ -75,7 +75,8 @@ def _engineer_features(df: pd.DataFrame) -> pd.DataFrame:
         df["loan_amount"].gt(0), df["income"] / df["loan_amount"], 0.0
     )
 
-    # credit_utilization: proxy using debt_to_income * num_credit_lines
+    # credit_utilization: custom proxy using debt_to_income (percentage points) * num_credit_lines / 100.0
+    # Note: not the conventional financial revolving credit utilization formula; preserved for trained model compatibility.
     df["credit_utilization"] = df["debt_to_income"] * df["num_credit_lines"] / 100.0
 
     # risk_score_bin: binned credit_score (1–5)

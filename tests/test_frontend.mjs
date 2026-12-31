@@ -352,7 +352,7 @@ function createEnv({
             loan_amount: '25000',
             interest_rate: '5.5',
             credit_score: '720',
-            debt_to_income: '0.35',
+            debt_to_income: '35',
             num_credit_lines: '5',
             num_late_payments: '1',
             loan_purpose: 'personal',
@@ -1090,4 +1090,76 @@ test('22. Small percentage accuracy (0.5) renders as 0.5% instead of 50.0%', asy
     env.document.dispatchDOMContentLoaded();
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(env.document.getElementById('modelAccuracy').textContent, '0.5%');
+});
+
+// ============================================================================
+// TASK 10B: Debt-to-income percentage unit contract
+// ============================================================================
+
+test('23. Prediction form sends debt_to_income in percent with explicit unit', async () => {
+    const env = createEnv({
+        sessionInit: { rm_token: 'tok-123' },
+        fetchImpl: async () => jsonResponse({
+            status: 'success',
+            prediction_saved: true,
+            data: { risk_score: 0.31, risk_level: 'medium', shap_available: false },
+        }),
+    });
+
+    env.document.getElementById('debt_to_income').value = '35';
+    await env.context.handlePredictionSubmit(env.makeSubmitEvent());
+
+    assert.equal(env.fetchCalls.length, 1);
+    const sentBody = JSON.parse(env.fetchCalls[0].options.body);
+    assert.equal(sentBody.debt_to_income, 35);
+    assert.equal(sentBody.debt_to_income_unit, 'percent');
+});
+
+test('24. Prediction form preserves small percent DTI (0.5) without multiplying by 100', async () => {
+    const env = createEnv({
+        sessionInit: { rm_token: 'tok-123' },
+        fetchImpl: async () => jsonResponse({
+            status: 'success',
+            prediction_saved: true,
+            data: { risk_score: 0.12, risk_level: 'low', shap_available: false },
+        }),
+    });
+
+    env.document.getElementById('debt_to_income').value = '0.5';
+    await env.context.handlePredictionSubmit(env.makeSubmitEvent());
+
+    const sentBody = JSON.parse(env.fetchCalls[0].options.body);
+    assert.equal(sentBody.debt_to_income, 0.5);
+    assert.equal(sentBody.debt_to_income_unit, 'percent');
+});
+
+test('25. Prediction form preserves zero DTI and other applicant fields', async () => {
+    const env = createEnv({
+        sessionInit: { rm_token: 'tok-123' },
+        fetchImpl: async () => jsonResponse({
+            status: 'success',
+            prediction_saved: true,
+            data: { risk_score: 0.1, risk_level: 'low', shap_available: false },
+        }),
+    });
+
+    env.document.getElementById('debt_to_income').value = '0';
+    await env.context.handlePredictionSubmit(env.makeSubmitEvent());
+
+    const sentBody = JSON.parse(env.fetchCalls[0].options.body);
+    assert.equal(sentBody.debt_to_income, 0);
+    assert.equal(sentBody.debt_to_income_unit, 'percent');
+    assert.equal(sentBody.age, 35);
+    assert.equal(sentBody.income, 72000);
+    assert.equal(sentBody.credit_score, 720);
+    assert.equal(sentBody.loan_purpose, 'personal');
+});
+
+test('26. Predict template exposes percentage DTI attributes and helper text', () => {
+    const html = fs.readFileSync(path.resolve('templates/predict.html'), 'utf8');
+    assert.match(html, /Debt-to-Income Ratio \(%\)/);
+    assert.match(html, /min="0"\s+max="100"\s+step="0\.01"/);
+    assert.match(html, /placeholder="e\.g\. 35"/);
+    assert.match(html, /Enter 35 for a debt-to-income ratio of 35%\./);
+    assert.match(html, /Enter a DTI percentage between 0 and 100\./);
 });

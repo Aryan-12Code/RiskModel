@@ -153,7 +153,8 @@ Authorization: Bearer <token>
   "loan_amount": 15000,
   "interest_rate": 7.5,
   "credit_score": 720,
-  "debt_to_income": 0.28,
+  "debt_to_income": 28,
+  "debt_to_income_unit": "percent",
   "num_credit_lines": 5,
   "num_late_payments": 0,
   "loan_purpose": "home_improvement",
@@ -163,6 +164,8 @@ Authorization: Bearer <token>
   "savings_balance": 12000
 }
 ```
+*Note on `debt_to_income` units:* The canonical internal representation is **percentage points** (e.g., `28` for 28%, `35` for 35%), matching `data/sample_credit_data.csv`. API clients should pass `"debt_to_income_unit": "percent"` (supported prototype range `0–100`, not a universal financial limit) or `"debt_to_income_unit": "fraction"` (range `0–1`, converted once to percentage points at the API boundary). For backward compatibility with legacy fractional clients, omitting `debt_to_income_unit` defaults explicitly to `"fraction"` (`0–1`) without guessing from magnitude.
+
 **Response** `200 OK`
 ```json
 {

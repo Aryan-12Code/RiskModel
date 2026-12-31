@@ -227,6 +227,7 @@ async function handlePredictionSubmit(event) {
         interest_rate: parseFloat(document.getElementById('interest_rate').value),
         credit_score: parseInt(document.getElementById('credit_score').value, 10),
         debt_to_income: parseFloat(document.getElementById('debt_to_income').value),
+        debt_to_income_unit: 'percent',
         num_credit_lines: parseInt(document.getElementById('num_credit_lines').value, 10),
         num_late_payments: parseInt(document.getElementById('num_late_payments').value, 10),
         loan_purpose: document.getElementById('loan_purpose').value,

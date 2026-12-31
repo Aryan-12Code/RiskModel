@@ -5,11 +5,28 @@ Provides functions to validate and sanitize applicant data before
 it is passed to the prediction pipeline.
 """
 
+from decimal import Decimal
 import logging
 import math
 from typing import Any, Dict
 
 logger = logging.getLogger(__name__)
+
+# Canonical internal representation for debt_to_income is percentage points
+# (e.g., 35% -> 35.0), matching the training dataset (data/sample_credit_data.csv).
+DTI_UNIT_PERCENT = "percent"
+DTI_UNIT_FRACTION = "fraction"
+ALLOWED_DTI_UNITS = (DTI_UNIT_PERCENT, DTI_UNIT_FRACTION)
+
+# Legacy API compatibility: requests omitting debt_to_income_unit are treated
+# explicitly as fractional [0, 1] rather than guessing from magnitude.
+DEFAULT_LEGACY_DTI_UNIT = DTI_UNIT_FRACTION
+
+# Supported prototype input ranges (not universal financial limits).
+DTI_PERCENT_MIN = 0.0
+DTI_PERCENT_MAX = 100.0
+DTI_FRACTION_MIN = 0.0
+DTI_FRACTION_MAX = 1.0
 
 # Required fields with their expected types and (min, max) ranges.
 # None means no range constraint for that bound.
@@ -38,6 +55,69 @@ REQUIRED_FIELDS: Dict[str, Dict[str, Any]] = {
     "monthly_expenses": {"type": (int, float), "min": 0, "max": None},
     "savings_balance": {"type": (int, float), "min": 0, "max": None},
 }
+
+
+def normalize_debt_to_income(
+    raw_value: Any,
+    raw_unit: Any = None,
+    unit_provided: bool = False,
+) -> float:
+    """
+    Validate and normalize ``debt_to_income`` to canonical percentage points.
+
+    Args:
+        raw_value: Numeric debt_to_income value from the request.
+        raw_unit: Declared unit (``'percent'`` or ``'fraction'``).
+        unit_provided: Whether ``debt_to_income_unit`` was explicitly present
+            in the request payload.
+
+    Returns:
+        Normalized ``debt_to_income`` as a float in percentage points [0, 100].
+
+    Raises:
+        ValueError: If the value or unit is invalid or out of range.
+    """
+    if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
+        raise ValueError(
+            f"Field 'debt_to_income' must be of type int or float, "
+            f"got {type(raw_value).__name__}"
+        )
+    if not math.isfinite(raw_value):
+        raise ValueError(
+            f"Field 'debt_to_income' must be a finite number, got {raw_value}"
+        )
+
+    if unit_provided:
+        if not isinstance(raw_unit, str):
+            raise ValueError(
+                f"Field 'debt_to_income_unit' must be one of {list(ALLOWED_DTI_UNITS)}, "
+                f"got {type(raw_unit).__name__}"
+            )
+        unit = raw_unit.strip().lower()
+        if unit not in ALLOWED_DTI_UNITS:
+            raise ValueError(
+                f"Field 'debt_to_income_unit' must be one of {list(ALLOWED_DTI_UNITS)}, "
+                f"got '{unit}'"
+            )
+    else:
+        unit = DEFAULT_LEGACY_DTI_UNIT
+
+    if unit == DTI_UNIT_PERCENT:
+        if raw_value < DTI_PERCENT_MIN or raw_value > DTI_PERCENT_MAX:
+            raise ValueError(
+                f"Field 'debt_to_income' with unit 'percent' must be between "
+                f"{DTI_PERCENT_MIN:g} and {DTI_PERCENT_MAX:g}, got {raw_value}"
+            )
+        return float(raw_value)
+
+    # unit == DTI_UNIT_FRACTION: convert to percentage points exactly once.
+    if raw_value < DTI_FRACTION_MIN or raw_value > DTI_FRACTION_MAX:
+        raise ValueError(
+            f"Field 'debt_to_income' with unit 'fraction' must be between "
+            f"{DTI_FRACTION_MIN:g} and {DTI_FRACTION_MAX:g}, got {raw_value}. "
+            f"Specify debt_to_income_unit='percent' for percentage points."
+        )
+    return float(Decimal(str(raw_value)) * Decimal("100"))
 
 
 def validate_prediction_input(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -70,6 +150,19 @@ def validate_prediction_input(data: Dict[str, Any]) -> Dict[str, Any]:
             continue
 
         value = data[field]
+
+        if field == "debt_to_income":
+            unit_provided = "debt_to_income_unit" in data
+            try:
+                validated["debt_to_income"] = normalize_debt_to_income(
+                    raw_value=value,
+                    raw_unit=data.get("debt_to_income_unit"),
+                    unit_provided=unit_provided,
+                )
+                validated["debt_to_income_unit"] = DTI_UNIT_PERCENT
+            except ValueError as exc:
+                errors.append(str(exc))
+            continue
 
         # Type check
         if isinstance(value, bool) or not isinstance(value, rules["type"]):

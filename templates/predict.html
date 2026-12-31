@@ -88,10 +88,11 @@
                             <div class="invalid-feedback">Credit score must be 300–850.</div>
                         </div>
                         <div class="col-md-4">
-                            <label for="debt_to_income" class="form-label">Debt-to-Income Ratio <span class="text-danger">*</span></label>
+                            <label for="debt_to_income" class="form-label">Debt-to-Income Ratio (%) <span class="text-danger">*</span></label>
                             <input type="number" class="form-control" id="debt_to_income" name="debt_to_income"
-                                   min="0" max="5" step="0.01" required placeholder="e.g. 0.35">
-                            <div class="invalid-feedback">DTI must be between 0 and 5.</div>
+                                   min="0" max="100" step="0.01" required placeholder="e.g. 35">
+                            <div class="form-text text-muted">Enter 35 for a debt-to-income ratio of 35%. Supported prototype range: 0–100%.</div>
+                            <div class="invalid-feedback">Enter a DTI percentage between 0 and 100.</div>
                         </div>
                         <div class="col-md-4">
                             <label for="num_credit_lines" class="form-label">Credit Lines <span class="text-danger">*</span></label>
