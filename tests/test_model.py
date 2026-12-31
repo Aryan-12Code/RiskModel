@@ -241,11 +241,15 @@ class TestComputeEnsembleShap:
 
         sv_ensemble = compute_ensemble_shap(model, X_sample)
 
-        sv0 = shap.TreeExplainer(model.estimators_[0]).shap_values(X_sample)
+        # Independently reproduce the common, pre-SMOTE reference sample.
+        from src.explainability import _background
+        bg = _background(joblib.load("models/preprocessor.pkl"))
+        options = dict(data=bg, model_output="probability", feature_perturbation="interventional")
+        sv0 = shap.TreeExplainer(model.estimators_[0], **options).shap_values(X_sample)
         if isinstance(sv0, list):
             sv0 = sv0[1]
 
-        sv1 = shap.TreeExplainer(model.estimators_[1]).shap_values(X_sample)
+        sv1 = shap.TreeExplainer(model.estimators_[1], **options).shap_values(X_sample)
         if isinstance(sv1, list):
             sv1 = sv1[1]
 

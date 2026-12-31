@@ -157,6 +157,21 @@ function showNotification(message, type = 'info') {
 // ============================================================================
 
 let shapChartInstance = null;
+let predictionVersion = 0;
+
+function resetPrediction() {
+    predictionVersion++;
+    removePredictionSaveWarning();
+    document.getElementById('predictionForm')?.classList.remove('was-validated');
+    document.getElementById('resultsSection')?.classList.add('d-none');
+    document.getElementById('resultsPlaceholder')?.classList.remove('d-none');
+    document.getElementById('loadingCard')?.classList.add('d-none');
+    document.getElementById('submitSpinner')?.classList.add('d-none');
+    document.getElementById('submitText')?.classList.remove('d-none');
+    const button = document.getElementById('submitBtn');
+    if (button) button.disabled = false;
+    renderExplanation(null);
+}
 
 const SAVE_WARNING_MESSAGE =
     'Prediction generated successfully but could not be saved. It will not appear in prediction history.';
@@ -212,6 +227,8 @@ function isValidPredictionData(data) {
 
 async function handlePredictionSubmit(event) {
     event.preventDefault();
+    resetPrediction();
+    const version = predictionVersion;
     const form = event.target;
 
     if (!form.checkValidity()) {
@@ -264,6 +281,7 @@ async function handlePredictionSubmit(event) {
             body: JSON.stringify(payload)
         });
 
+        if (version !== predictionVersion) return;
         if (response.status === 401) {
             clearTokenAndRedirect();
             return;
@@ -271,6 +289,7 @@ async function handlePredictionSubmit(event) {
 
         const resData = await response.json();
 
+        if (version !== predictionVersion) return;
         if (response.ok && (resData.status === 'success' || resData.status === 'partial_success')) {
             const displayed = displayPredictionResults(resData.data);
             if (!displayed) {
@@ -287,9 +306,11 @@ async function handlePredictionSubmit(event) {
             if (placeholder) placeholder.classList.remove('d-none');
         }
     } catch (err) {
+        if (version !== predictionVersion) return;
         showNotification('Failed to connect to risk assessment engine.', 'danger');
         if (placeholder) placeholder.classList.remove('d-none');
     } finally {
+        if (version !== predictionVersion) return;
         submitBtn.disabled = false;
         submitText.classList.remove('d-none');
         submitSpinner.classList.add('d-none');
@@ -341,12 +362,41 @@ function displayPredictionResults(data) {
         }
     }
 
-    // Render SHAP chart
-    renderShapChart(data.shap_explanation, data.shap_available, data.shap_error);
-
-    // Render top factors list
-    renderTopFactors(data.shap_explanation);
+    renderExplanation(data);
     return true;
+}
+
+function featureLabel(name) {
+    const labels = {
+        debt_to_income: 'Debt-to-income ratio', income: 'Annual income',
+        num_late_payments: 'Late payments', num_credit_lines: 'Credit lines',
+        credit_utilization: 'Credit utilization proxy'
+    };
+    return Object.hasOwn(labels, name) ? labels[name] :
+        name.replace(/^(num|cat)__/, '').replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
+}
+
+function formatPoints(points) {
+    return (points > 0 ? '+' : '') + points.toFixed(2) + ' pp';
+}
+
+function renderExplanation(data) {
+    const meta = data?.shap_metadata;
+    const base = meta?.base_value;
+    const values = meta?.grouped_contributions ?? data?.shap_explanation;
+    const entries = Object.entries(values || {});
+    const valid = data?.shap_available === true && meta?.output_space === 'probability'
+        && meta.model_scope === 'ensemble' && Number.isFinite(base) && base >= 0 && base <= 1
+        && !Array.isArray(values) && entries.length > 0 && entries.every(([, v]) => Number.isFinite(v))
+        && Math.abs(entries.reduce((sum, [, v]) => sum + v, base) - data.risk_score) <= 1e-5;
+    const summary = document.getElementById('shapBaseline');
+    if (summary) summary.textContent = valid
+        ? 'Baseline risk ' + (100 * base).toFixed(1) + '% → Predicted risk ' +
+          (100 * data.risk_score).toFixed(1) + '%' : '';
+    const note = document.getElementById('shapNote');
+    if (note) note.hidden = !valid;
+    renderTopFactors(valid ? values : null);
+    renderShapChart(valid ? values : null, valid);
 }
 
 function renderShapChart(shapData, shapAvailable = true, shapError = null) {
@@ -393,9 +443,10 @@ function renderShapChart(shapData, shapAvailable = true, shapError = null) {
         .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
         .slice(0, 8);
 
-    const labels = sortedEntries.map(e => e[0]);
-    const values = sortedEntries.map(e => e[1]);
-    const colors = values.map(v => v >= 0 ? '#e94560' : '#10b981');
+    const labels = sortedEntries.map(e => featureLabel(e[0]));
+    const values = sortedEntries.map(e => 100 * e[1]);
+    const limit = Math.max(0.01, ...values.map(Math.abs)) * 1.05;
+    const colors = values.map(v => v === 0 ? '#94a3b8' : v > 0 ? '#e94560' : '#10b981');
 
     const ctx = canvas.getContext('2d');
     shapChartInstance = new Chart(ctx, {
@@ -403,7 +454,7 @@ function renderShapChart(shapData, shapAvailable = true, shapError = null) {
         data: {
             labels: labels,
             datasets: [{
-                label: 'average of XGBoost and LightGBM SHAP values',
+                label: 'Risk contribution (pp)',
                 data: values,
                 backgroundColor: colors,
                 borderRadius: 4
@@ -419,13 +470,14 @@ function renderShapChart(shapData, shapAvailable = true, shapError = null) {
                     callbacks: {
                         label: function(context) {
                             const val = context.raw;
-                            return (val >= 0 ? '+ Increases Risk: ' : '- Decreases Risk: ') + val.toFixed(4);
+                            return formatPoints(val);
                         }
                     }
                 }
             },
             scales: {
                 x: {
+                    min: -limit, max: limit,
                     grid: { color: 'rgba(255, 255, 255, 0.08)' },
                     ticks: { color: '#94a3b8' }
                 },
@@ -453,19 +505,14 @@ function renderTopFactors(shapData) {
         const li = document.createElement('li');
         li.className = 'list-group-item bg-transparent text-light border-secondary d-flex justify-content-between align-items-center';
 
-        const isPositive = value >= 0;
-        const iconClass = isPositive ? 'bi-arrow-up-right text-danger' : 'bi-arrow-down-right text-success';
-        const impactText = isPositive ? 'Pushes risk UP' : 'Pushes risk DOWN';
-
-        li.innerHTML = `
-            <div>
-                <strong>${feature}</strong>
-                <div class="small text-muted">${impactText}</div>
-            </div>
-            <span class="badge ${isPositive ? 'rm-badge-high' : 'rm-badge-low'}">
-                <i class="bi ${iconClass} me-1"></i>${value.toFixed(4)}
-            </span>
-        `;
+        const label = document.createElement('strong');
+        label.textContent = featureLabel(feature);
+        const badge = document.createElement('span');
+        badge.className = 'badge ' + (value === 0 ? 'bg-secondary' :
+            value > 0 ? 'rm-badge-high' : 'rm-badge-low');
+        badge.textContent = formatPoints(value * 100);
+        li.appendChild(label);
+        li.appendChild(badge);
         list.appendChild(li);
     });
 }

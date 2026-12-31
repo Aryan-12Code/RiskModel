@@ -393,3 +393,32 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+### Checking probability explanations
+
+Run `python -m scripts.verify_shap` from the repository root with the same
+environment used to train the saved model. This read-only check compares
+50 held-out predictions with the sum of their grouped contributions plus
+the baseline. Restart Flask workers after replacing fitted artifacts.
+
+For both prediction routes, `shap_explanation` contains signed changes in
+default probability for transformed columns. A value of +0.02 means +2
+percentage points. The legacy `average_of_xgboost_and_lightgbm_shap_values`
+key aliases the same probability contributions. The API retains full score
+precision and the UI rounds for display. Use `shap_metadata.base_value`
+plus **all** raw terms, or the grouped terms alone, to reconstruct the score.
+The chart shows up to eight groups. One-hot terms are summed by input column.
+Derived features stay separate. Interventional Tree SHAP describes the
+fitted model and may consider combinations of related features that are
+unusual in observed data. It does not establish causation.
+
+Both trees share 64 transformed training rows selected with seed 42 before
+oversampling. New preprocessors include this reference sample. Treat them
+as sensitive training artifacts. For older preprocessors the application
+reconstructs the default stratified split from the local CSV and checks
+scaled training moments. This consistency check cannot prove historical
+split membership. Metadata distinguishes reconstructed and embedded samples.
+Missing or incompatible backgrounds and reconstruction errors above 1e-5
+disable explanations while preserving the prediction. Older history entries
+without metadata retain their original units. Existing static plots are
+unchanged until regenerated with the updated code.

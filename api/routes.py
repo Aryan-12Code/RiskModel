@@ -80,7 +80,7 @@ def _predict_single(data: Dict[str, Any]) -> Dict[str, Any]:
 
     Returns:
         Dict with risk_score, risk_level, shap_available, shap_explanation
-        (average of XGBoost and LightGBM SHAP values), and optional shap_error.
+        (weighted probability SHAP contributions), and optional shap_error.
 
     Raises:
         RuntimeError: If the model or preprocessor is not available.
@@ -100,44 +100,48 @@ def _predict_single(data: Dict[str, Any]) -> Dict[str, Any]:
     risk_score = float(probabilities[1])  # probability of default (class 1)
     risk_level = _classify_risk(risk_score)
 
-    # SHAP explanation (average of XGBoost and LightGBM SHAP values)
-    from src.explainability import compute_ensemble_shap
-
-    shap_explanation: Optional[Dict[str, float]] = None
-    shap_available: bool = False
-    shap_error: Optional[str] = None
-
-    try:
-        raw_sv = compute_ensemble_shap(model, X_transformed)
-        sv = raw_sv[0] if raw_sv.ndim > 1 else raw_sv
-
-        try:
-            feature_names = preprocessor.get_feature_names_out()
-        except AttributeError:
-            feature_names = [f"feature_{i}" for i in range(len(sv))]
-
-        shap_explanation = {
-            str(name): round(float(val), 6)
-            for name, val in zip(feature_names, sv)
-        }
-        shap_available = True
-    except Exception as exc:
-        logger.error("SHAP explanation failed: %s", exc)
-        shap_available = False
-        shap_error = str(exc)
-        shap_explanation = None
-
-    res = {
-        "risk_score": round(risk_score, 4),
-        "risk_level": risk_level,
-        "shap_available": shap_available,
-        "shap_explanation": shap_explanation,
-        "average_of_xgboost_and_lightgbm_shap_values": shap_explanation,
+    result = {
+        "risk_score": risk_score, "risk_level": risk_level,
+        "shap_available": False, "shap_explanation": None, "shap_metadata": None,
+        "shap_error": None, "average_of_xgboost_and_lightgbm_shap_values": None,
     }
-    if not shap_available:
-        res["shap_error"] = shap_error
+    try:
+        from src.explainability import compute_ensemble_shap, group_features, verify
+        rows, base = compute_ensemble_shap(
+            model, X_transformed, preprocessor=preprocessor, return_base=True
+        )
+        verify(rows, base, [risk_score])
+        values = rows[0]
+        groups = group_features(preprocessor, values)
+        verify(np.array([list(groups.values())]), base, [risk_score])
+        names = preprocessor.get_feature_names_out()
+        explanation = dict(zip(map(str, names), map(float, values), strict=True))
+        reconstructed = float(base + values.sum())
+        result.update(
+            shap_available=True,
+            shap_explanation=explanation,
+            average_of_xgboost_and_lightgbm_shap_values=explanation,
+            shap_metadata={
+                "base_value": base, "output_space": "probability", "model_scope": "ensemble",
+                "method": "interventional_tree_shap", "approximate": False,
+                "background": ("training_sample" if hasattr(preprocessor, "shap_background_")
+                               else "reconstructed_split"),
+                "reconstructed_probability": reconstructed,
+                "additivity_error": abs(reconstructed - risk_score),
+                "grouped_contributions": groups,
+            },
+        )
+    except Exception:
+        logger.exception("Ensemble probability explanation unavailable")
+        result["shap_error"] = "Explanation temporarily unavailable"
+    return result
 
-    return res
+
+def _history_explanation(result):
+    """Version new JSON in the existing column, leaving historical rows untouched."""
+    if not result.get("shap_metadata"):
+        return result.get("shap_explanation")
+    return {"version": 2, "values": result["shap_explanation"], "metadata": result["shap_metadata"]}
 
 
 # ---------------------------------------------------------------------------
@@ -160,7 +164,7 @@ def predict(current_user: Dict[str, str]):
                 "risk_score": 0.42,
                 "risk_level": "medium",
                 "shap_available": true,
-                "shap_explanation": {...},  # average of XGBoost and LightGBM SHAP values
+                "shap_explanation": {...},  # weighted probability SHAP contributions
                 "average_of_xgboost_and_lightgbm_shap_values": {...}
             },
             "risk_score": 0.42,
@@ -191,7 +195,7 @@ def predict(current_user: Dict[str, str]):
     try:
         db_path = current_app.config['DATABASE_URI']
         log_prediction(db_path, validated, result["risk_score"],
-                       result["risk_level"], result.get("shap_explanation"))
+                       result["risk_level"], _history_explanation(result))
     except Exception as exc:
         logger.error("Failed to log prediction to DB: %s", exc)
         prediction_saved = False
@@ -207,6 +211,7 @@ def predict(current_user: Dict[str, str]):
         "risk_score": result["risk_score"],
         "risk_level": result["risk_level"],
         "shap_available": result["shap_available"],
+        "shap_metadata": result.get("shap_metadata"),
         "shap_explanation": result.get("shap_explanation"),
         "average_of_xgboost_and_lightgbm_shap_values": result.get("shap_explanation"),
         "prediction_saved": prediction_saved,
@@ -268,7 +273,7 @@ def batch_predict(current_user: Dict[str, str]):
             try:
                 db_path = current_app.config['DATABASE_URI']
                 log_prediction(db_path, validated, result["risk_score"],
-                               result["risk_level"], result.get("shap_explanation"))
+                               result["risk_level"], _history_explanation(result))
                 result["prediction_saved"] = True
             except Exception as exc:
                 logger.error("Failed to log batch prediction %d: %s", idx, exc)

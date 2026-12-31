@@ -218,10 +218,23 @@ class TestDTIEndToEndConsistency:
         assert batch_preds[0]["risk_level"] == direct_level
         assert batch_preds[1]["risk_level"] == direct_level
 
+        for prediction in (pct_json, frac_json, *batch_preds):
+            assert prediction["shap_available"]
+            meta = prediction["shap_metadata"]
+            assert meta["output_space"] == "probability"
+            assert meta["model_scope"] == "ensemble"
+            assert meta["additivity_error"] <= 1e-5
+            for terms in (prediction["shap_explanation"], meta["grouped_contributions"]):
+                assert meta["base_value"] + sum(terms.values()) == pytest.approx(
+                    prediction["risk_score"], abs=1e-5
+                )
+            assert prediction["shap_explanation"] == pytest.approx(pct_json["shap_explanation"])
+
         # Saved history records store canonical percentage points with explicit unit
         history = get_prediction_history(db_path, limit=10)
         assert len(history) == 4
         for row in history:
+            assert row["shap_metadata"]["output_space"] == "probability"
             inp = json.loads(row["input_data"]) if isinstance(row["input_data"], str) else row["input_data"]
             assert inp["debt_to_income"] == dti_pct
             assert inp["debt_to_income_unit"] == "percent"

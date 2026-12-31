@@ -211,10 +211,17 @@
             <!-- SHAP Feature Importance -->
             <div class="card rm-card mb-4">
                 <div class="card-header rm-card-header">
-                    <h5 class="mb-0"><i class="bi bi-bar-chart-horizontal me-2"></i>Feature Importance (SHAP)</h5>
+                    <h5 class="mb-0"><i class="bi bi-bar-chart-horizontal me-2"></i>Factors Influencing This Prediction</h5>
                 </div>
                 <div class="card-body">
-                    <canvas id="shapChart" height="250"></canvas>
+                    <p id="shapBaseline" class="small mb-2"></p>
+                    <div style="position: relative; height: 275px" id="shapPlot">
+                        <canvas id="shapChart"></canvas>
+                    </div>
+                    <p class="small text-muted mb-0 mt-2" id="shapNote" hidden>
+                        Up to eight largest SHAP contributions in percentage points (pp).
+                        These describe the model relative to its baseline, not causes of default.
+                    </p>
                 </div>
             </div>
 
@@ -248,6 +255,7 @@
 document.addEventListener('DOMContentLoaded', function() {
     const form = document.getElementById('predictionForm');
     form.addEventListener('submit', handlePredictionSubmit);
+    form.addEventListener('reset', resetPrediction);
 });
 </script>
 {% endblock %}

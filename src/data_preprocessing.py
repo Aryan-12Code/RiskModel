@@ -149,6 +149,12 @@ def get_feature_names(preprocessor: ColumnTransformer) -> list[str]:
         return list(num_features) + cat_features
 
 
+def sample_background(X_train):
+    """Deterministic sample from the original training distribution, before SMOTE."""
+    idx = np.random.default_rng(42).choice(len(X_train), min(64, len(X_train)), replace=False)
+    return X_train[idx].copy()
+
+
 def preprocess_data(
     df: pd.DataFrame,
     test_size: float = 0.2,
@@ -197,6 +203,7 @@ def preprocess_data(
 
     # Fit on training data, transform both
     X_train = preprocessor.fit_transform(X_train_raw)
+    preprocessor.shap_background_ = sample_background(X_train)
     X_test = preprocessor.transform(X_test_raw)
 
     # 5. Save preprocessor

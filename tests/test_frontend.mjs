@@ -465,6 +465,7 @@ test('1. Successful prediction displays genuine results', async () => {
                 risk_score: 0.42,
                 risk_level: 'medium',
                 shap_available: true,
+                shap_metadata: { base_value: 0.35, output_space: "probability", model_scope: "ensemble" },
                 shap_explanation: { credit_score: -0.15, debt_to_income: 0.22 },
                 prediction_saved: true,
             },
@@ -1162,4 +1163,34 @@ test('26. Predict template exposes percentage DTI attributes and helper text', (
     assert.match(html, /placeholder="e\.g\. 35"/);
     assert.match(html, /Enter 35 for a debt-to-income ratio of 35%\./);
     assert.match(html, /Enter a DTI percentage between 0 and 100\./);
+});
+
+test('Probability SHAP uses signed percentage points, clears old charts and accepts zero', () => {
+    const env = createEnv();
+    const meta = { base_value: 0.25, output_space: 'probability', model_scope: 'ensemble' };
+    const data = { risk_score: 0.35, risk_level: 'medium', shap_metadata: meta,
+        shap_available: true, shap_explanation: { debt_to_income: 0.15, income: -0.05 } };
+    env.context.displayPredictionResults(data);
+    const chart = env.chartInstances[0];
+    assert.deepEqual(Array.from(chart.data.datasets[0].data), [15, -5]);
+    assert.equal(chart.data.labels[0], 'Debt-to-income ratio');
+    assert.equal(env.context.formatPoints(-5), '-5.00 pp');
+    env.context.displayPredictionResults({ ...data, risk_score: 0.4 });
+    assert.equal(chart.destroyed, true);
+    assert.equal(env.document.getElementById('shapChart').style.display, 'none');
+    assert.equal(textAll(env.document.getElementById('topFactorsList')), '');
+    env.context.displayPredictionResults({ ...data, risk_score: 0.25, shap_explanation: { income: 0 } });
+    assert.equal(env.chartInstances.length, 2);
+    env.context.resetPrediction();
+    assert.equal(env.chartInstances[1].destroyed, true);
+});
+
+test('Reset invalidates an in-flight prediction', async () => {
+    let resolve;
+    const env = createEnv({ fetchImpl: () => new Promise(done => { resolve = done; }) });
+    const pending = env.context.handlePredictionSubmit(env.makeSubmitEvent());
+    env.context.resetPrediction();
+    resolve(jsonResponse({ status: 'success', data: { risk_score: 0.8, risk_level: 'high' } }));
+    await pending;
+    assert.ok(env.document.getElementById('resultsSection').classList.contains('d-none'));
 });

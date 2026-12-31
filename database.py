@@ -84,7 +84,7 @@ def log_prediction(
     input_data: Dict[str, Any],
     risk_score: float,
     risk_level: str,
-    shap_values: Optional[Dict[str, float]] = None,
+    shap_values: Optional[Dict[str, Any]] = None,
 ) -> int:
     """
     Insert a prediction record into the predictions_log table.
@@ -160,6 +160,12 @@ def get_prediction_history(db_path: str, limit: int = 100) -> List[Dict[str, Any
                 "risk_level": row["risk_level"],
                 "shap_values": json.loads(row["shap_values"]) if row["shap_values"] else None,
             }
+            stored = record["shap_values"]
+            if isinstance(stored, dict) and stored.get("version") == 2 and "metadata" in stored:
+                record["shap_values"] = stored["values"]
+                record["shap_metadata"] = stored["metadata"]
+            else:
+                record["shap_metadata"] = None  # Legacy rows have no probability contract.
             results.append(record)
 
         return results

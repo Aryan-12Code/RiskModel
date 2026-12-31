@@ -183,7 +183,7 @@ def main(models_dir='models', reports_dir='reports', shap_dir='static/shap'):
         ensemble_model,
         X_test,
         feature_names,
-        output_dir=shap_dir
+        preprocessor=preprocessor, output_dir=shap_dir
     )
     logger.info("  SHAP plots saved to %s/", shap_dir)
 
